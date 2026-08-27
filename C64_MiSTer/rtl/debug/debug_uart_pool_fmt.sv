@@ -220,6 +220,11 @@ module debug_uart_pool_fmt
 	reg  [7:0] lat_s80005c_pc1_hi;
 	reg  [7:0] lat_s80005c_pc2_lo;
 	reg  [7:0] lat_s80005c_pc2_hi;
+	reg  [7:0] lat_s0800_cnt;
+	reg  [7:0] lat_s0800_val;
+	reg  [7:0] lat_s0800_pc_lo;
+	reg  [7:0] lat_s0800_pc_hi;
+	reg  [7:0] lat_s0800_pc_bk;
 	reg [15:0] lat_vic_race_hits;
 	reg [15:0] lat_cy;
 	reg [15:0] lat_jsr0, lat_jsr1, lat_jsr2, lat_jsr3;
@@ -355,7 +360,7 @@ module debug_uart_pool_fmt
 	// LINE_LEN=512 fits as a literal. Existing case items keep their
 	// 9'd literals unchanged; Verilog zero-extends them for the
 	// comparison, so no risk there.
-	localparam LINE_LEN = 10'd870;
+	localparam LINE_LEN = 10'd884;
 
 	reg [9:0] byte_idx;
 	reg       byte_pending;     // a byte has been latched but not sent
@@ -1460,7 +1465,25 @@ module debug_uart_pool_fmt
 			10'd866: line_byte = hex_nibble(lat_s80005c_pc2_hi[3:0]);
 			10'd867: line_byte = hex_nibble(lat_s80005c_pc2_lo[7:4]);
 			10'd868: line_byte = hex_nibble(lat_s80005c_pc2_lo[3:0]);
-			10'd869: line_byte = 8'h0A;
+			// 50th pass: write-snoop on bank $00 $0800 (loop 1's first
+			// destination byte) -- tests whether the copy loop body
+			// (past the already-verified-correct prologue) ever
+			// actually executes.
+			10'd869: line_byte = " ";
+			10'd870: line_byte = "S";
+			10'd871: line_byte = "C";
+			10'd872: line_byte = ":";
+			10'd873: line_byte = hex_nibble(lat_s0800_cnt[7:4]);
+			10'd874: line_byte = hex_nibble(lat_s0800_cnt[3:0]);
+			10'd875: line_byte = hex_nibble(lat_s0800_val[7:4]);
+			10'd876: line_byte = hex_nibble(lat_s0800_val[3:0]);
+			10'd877: line_byte = hex_nibble(lat_s0800_pc_bk[7:4]);
+			10'd878: line_byte = hex_nibble(lat_s0800_pc_bk[3:0]);
+			10'd879: line_byte = hex_nibble(lat_s0800_pc_hi[7:4]);
+			10'd880: line_byte = hex_nibble(lat_s0800_pc_hi[3:0]);
+			10'd881: line_byte = hex_nibble(lat_s0800_pc_lo[7:4]);
+			10'd882: line_byte = hex_nibble(lat_s0800_pc_lo[3:0]);
+			10'd883: line_byte = 8'h0A;
 
 			default: line_byte = 8'h20;
 		endcase
@@ -1626,6 +1649,11 @@ module debug_uart_pool_fmt
 				lat_s80005c_pc1_hi   <= pool.s80005c_pc1_hi;
 				lat_s80005c_pc2_lo   <= pool.s80005c_pc2_lo;
 				lat_s80005c_pc2_hi   <= pool.s80005c_pc2_hi;
+				lat_s0800_cnt   <= pool.s0800_cnt;
+				lat_s0800_val   <= pool.s0800_val;
+				lat_s0800_pc_lo <= pool.s0800_pc_lo;
+				lat_s0800_pc_hi <= pool.s0800_pc_hi;
+				lat_s0800_pc_bk <= pool.s0800_pc_bk;
 				lat_vic_race_hits <= pool.vic_race_hits;
 				lat_cy    <= pool.cnt_wr02;
 				lat_jsr0  <= pool.jsr_pc_t0;

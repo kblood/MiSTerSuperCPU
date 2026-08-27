@@ -462,6 +462,11 @@ port(
 	dbg_s80005c_pc1_hi   : out std_logic_vector(7 downto 0);
 	dbg_s80005c_pc2_lo   : out std_logic_vector(7 downto 0);
 	dbg_s80005c_pc2_hi   : out std_logic_vector(7 downto 0);
+	dbg_s0800_cnt        : out std_logic_vector(7 downto 0);
+	dbg_s0800_val        : out std_logic_vector(7 downto 0);
+	dbg_s0800_pc_lo      : out std_logic_vector(7 downto 0);
+	dbg_s0800_pc_hi      : out std_logic_vector(7 downto 0);
+	dbg_s0800_pc_bk      : out std_logic_vector(7 downto 0);
 	-- v228: I-flag diagnostics. scpu_iclr=1 if SCPU's I-flag ever
 	-- observed at 0; irq_vec_count counts $FFFE/$FFFF reads (IRQ
 	-- vector fetches); min_p = lowest dbg_p_816 ever observed.
@@ -1441,6 +1446,12 @@ signal s80005c_armed_r    : std_logic_vector(1 downto 0)  := "00";
 signal s80005c_p0_r       : std_logic_vector(7 downto 0)  := (others => '0');
 signal s80005c_pc1_r      : std_logic_vector(15 downto 0) := (others => '0');
 signal s80005c_pc2_r      : std_logic_vector(15 downto 0) := (others => '0');
+-- 50th pass: write-snoop on bank $00 $0800 (loop 1's first destination
+-- byte, $80:$043D -> $00:$0800) -- tests whether the copy loop's body
+-- ever executes at all, now that its prologue is proven correct.
+signal s0800_wr_cnt_r     : std_logic_vector(7 downto 0)  := (others => '0');
+signal s0800_wr_val_r     : std_logic_vector(7 downto 0)  := (others => '0');
+signal s0800_wr_pc_r      : std_logic_vector(23 downto 0) := (others => '0');
 -- v228: I-flag diagnostics for SCPU.
 --  scpu_iclr_r = '1' once dbg_p_816(2) was ever observed = 0 with SCPU
 --                active. If stays '0', SCPU never reaches I=0 — IRQ off.
@@ -5312,6 +5323,23 @@ begin
 					s89tbl_wr_addrL_r <= std_logic_vector(cpuAddr_pre);
 					s89tbl_wr_valL_r  <= std_logic_vector(cpuDo_pre);
 				end if;
+				-- 50th pass: does the bank-$80:$005C loop 1
+				-- (STA long $000800,X, the FIRST of the three copy
+				-- loops the 20th pass found) ever write its very
+				-- first destination byte? The 49th pass proved the
+				-- loop's prologue (SEP/LDX/CPX) executes with correct
+				-- flags and byte alignment; this tests whether the
+				-- loop body (LDA long/STA long/INX/BRA) ever actually
+				-- runs, isolating a CPX/BEQ comparison-or-branch bug
+				-- from a "loop just never iterates" outcome.
+				if cpuAddr_pre = x"0800"
+				   and (supercpu_en = '0' or addr_hi_816 = x"00") then
+					if s0800_wr_cnt_r /= x"FF" then
+						s0800_wr_cnt_r <= std_logic_vector(unsigned(s0800_wr_cnt_r) + 1);
+					end if;
+					s0800_wr_val_r <= std_logic_vector(cpuDo_pre);
+					s0800_wr_pc_r  <= cpu_pc_now;
+				end if;
 				if cpuAddr_pre = x"DF01" then
 					wr_df01_pc_r  <= cpu_pc_now;
 					wr_df01_val_r <= std_logic_vector(cpuDo_pre);
@@ -7217,6 +7245,11 @@ dbg_s80005c_pc1_lo   <= s80005c_pc1_r(7 downto 0);
 dbg_s80005c_pc1_hi   <= s80005c_pc1_r(15 downto 8);
 dbg_s80005c_pc2_lo   <= s80005c_pc2_r(7 downto 0);
 dbg_s80005c_pc2_hi   <= s80005c_pc2_r(15 downto 8);
+dbg_s0800_cnt        <= s0800_wr_cnt_r;
+dbg_s0800_val        <= s0800_wr_val_r;
+dbg_s0800_pc_lo      <= s0800_wr_pc_r(7 downto 0);
+dbg_s0800_pc_hi      <= s0800_wr_pc_r(15 downto 8);
+dbg_s0800_pc_bk      <= s0800_wr_pc_r(23 downto 16);
 dbg_scpu_iclr        <= scpu_iclr_r;
 dbg_irq_vec_count    <= std_logic_vector(irq_vec_count_r);
 dbg_min_p            <= min_p_r;

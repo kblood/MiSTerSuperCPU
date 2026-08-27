@@ -361,6 +361,12 @@ typedef struct packed {
   logic  [7:0] s80005c_pc1_hi;
   logic  [7:0] s80005c_pc2_lo;
   logic  [7:0] s80005c_pc2_hi;
+  // 50th pass: write-snoop on bank $00 $0800 (loop 1's first byte).
+  logic  [7:0] s0800_cnt;
+  logic  [7:0] s0800_val;
+  logic  [7:0] s0800_pc_lo;
+  logic  [7:0] s0800_pc_hi;
+  logic  [7:0] s0800_pc_bk;
 
   // 2026-08-27 (Wolf3D bank-28 freeze, 13th pass): cross-requester bank-$00
   // race diagnostic. Counts how many times a bank-$00 sdram_eff_ce pulse from
