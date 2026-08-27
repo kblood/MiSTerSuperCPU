@@ -304,6 +304,42 @@ typedef struct packed {
   logic  [7:0] wloop_w2930_val;
   logic [23:0] wloop_w292e_pc;
   logic [23:0] wloop_w2930_pc;
+  // 46th pass: raw code-byte dump at $0855-$0876 (34 bytes), bracketing
+  // the two STA instructions ($0862/$086C) that last wrote $292E/$2930.
+  logic  [7:0] wloop_wb0;
+  logic  [7:0] wloop_wb1;
+  logic  [7:0] wloop_wb2;
+  logic  [7:0] wloop_wb3;
+  logic  [7:0] wloop_wb4;
+  logic  [7:0] wloop_wb5;
+  logic  [7:0] wloop_wb6;
+  logic  [7:0] wloop_wb7;
+  logic  [7:0] wloop_wb8;
+  logic  [7:0] wloop_wb9;
+  logic  [7:0] wloop_wb10;
+  logic  [7:0] wloop_wb11;
+  logic  [7:0] wloop_wb12;
+  logic  [7:0] wloop_wb13;
+  logic  [7:0] wloop_wb14;
+  logic  [7:0] wloop_wb15;
+  logic  [7:0] wloop_wb16;
+  logic  [7:0] wloop_wb17;
+  logic  [7:0] wloop_wb18;
+  logic  [7:0] wloop_wb19;
+  logic  [7:0] wloop_wb20;
+  logic  [7:0] wloop_wb21;
+  logic  [7:0] wloop_wb22;
+  logic  [7:0] wloop_wb23;
+  logic  [7:0] wloop_wb24;
+  logic  [7:0] wloop_wb25;
+  logic  [7:0] wloop_wb26;
+  logic  [7:0] wloop_wb27;
+  logic  [7:0] wloop_wb28;
+  logic  [7:0] wloop_wb29;
+  logic  [7:0] wloop_wb30;
+  logic  [7:0] wloop_wb31;
+  logic  [7:0] wloop_wb32;
+  logic  [7:0] wloop_wb33;
 
   // 2026-08-27 (Wolf3D bank-28 freeze, 13th pass): cross-requester bank-$00
   // race diagnostic. Counts how many times a bank-$00 sdram_eff_ce pulse from

@@ -2,6 +2,7 @@
 
 | Built (UTC)        | Branch              | SHA        | MD5 (short) | Subject                                    | Dirty |
 |--------------------|---------------------|------------|-------------|--------------------------------------------|-------|
+| 20260827 182041 | milestone-b-cdc-rew | 8090d734e9 | 4a74d9ec    | test(scpu): add GHDL bench for dirty-D_IN  | yes   |
 | 20260827 172247 | milestone-b-cdc-rew | 03a0da1899 | 4ac69286    | fix(tools): lorenz_run.py respects MISTER_ | yes   |
 | 20260827 165944 | milestone-b-cdc-rew | 03a0da1899 | 27b93572    | fix(tools): lorenz_run.py respects MISTER_ | yes   |
 | 20260827 143931 | milestone-b-cdc-rew | 5814d9022f | 11360e3a    | chore(builds): 45th-pass Wolf3D freeze bui | yes   |

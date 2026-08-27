@@ -134,6 +134,40 @@ module cap_vic_wr (
 	input  logic  [7:0] in_wloop_w2930_val,
 	input  logic [23:0] in_wloop_w292e_pc,
 	input  logic [23:0] in_wloop_w2930_pc,
+	input  logic  [7:0] in_wloop_wb0,
+	input  logic  [7:0] in_wloop_wb1,
+	input  logic  [7:0] in_wloop_wb2,
+	input  logic  [7:0] in_wloop_wb3,
+	input  logic  [7:0] in_wloop_wb4,
+	input  logic  [7:0] in_wloop_wb5,
+	input  logic  [7:0] in_wloop_wb6,
+	input  logic  [7:0] in_wloop_wb7,
+	input  logic  [7:0] in_wloop_wb8,
+	input  logic  [7:0] in_wloop_wb9,
+	input  logic  [7:0] in_wloop_wb10,
+	input  logic  [7:0] in_wloop_wb11,
+	input  logic  [7:0] in_wloop_wb12,
+	input  logic  [7:0] in_wloop_wb13,
+	input  logic  [7:0] in_wloop_wb14,
+	input  logic  [7:0] in_wloop_wb15,
+	input  logic  [7:0] in_wloop_wb16,
+	input  logic  [7:0] in_wloop_wb17,
+	input  logic  [7:0] in_wloop_wb18,
+	input  logic  [7:0] in_wloop_wb19,
+	input  logic  [7:0] in_wloop_wb20,
+	input  logic  [7:0] in_wloop_wb21,
+	input  logic  [7:0] in_wloop_wb22,
+	input  logic  [7:0] in_wloop_wb23,
+	input  logic  [7:0] in_wloop_wb24,
+	input  logic  [7:0] in_wloop_wb25,
+	input  logic  [7:0] in_wloop_wb26,
+	input  logic  [7:0] in_wloop_wb27,
+	input  logic  [7:0] in_wloop_wb28,
+	input  logic  [7:0] in_wloop_wb29,
+	input  logic  [7:0] in_wloop_wb30,
+	input  logic  [7:0] in_wloop_wb31,
+	input  logic  [7:0] in_wloop_wb32,
+	input  logic  [7:0] in_wloop_wb33,
 
 	output logic  [7:0] o_d018,
 	output logic  [7:0] o_d016,
@@ -259,7 +293,41 @@ module cap_vic_wr (
 	output logic  [7:0] o_wloop_w2930_cnt,
 	output logic  [7:0] o_wloop_w2930_val,
 	output logic [23:0] o_wloop_w292e_pc,
-	output logic [23:0] o_wloop_w2930_pc
+	output logic [23:0] o_wloop_w2930_pc,
+	output logic  [7:0] o_wloop_wb0,
+	output logic  [7:0] o_wloop_wb1,
+	output logic  [7:0] o_wloop_wb2,
+	output logic  [7:0] o_wloop_wb3,
+	output logic  [7:0] o_wloop_wb4,
+	output logic  [7:0] o_wloop_wb5,
+	output logic  [7:0] o_wloop_wb6,
+	output logic  [7:0] o_wloop_wb7,
+	output logic  [7:0] o_wloop_wb8,
+	output logic  [7:0] o_wloop_wb9,
+	output logic  [7:0] o_wloop_wb10,
+	output logic  [7:0] o_wloop_wb11,
+	output logic  [7:0] o_wloop_wb12,
+	output logic  [7:0] o_wloop_wb13,
+	output logic  [7:0] o_wloop_wb14,
+	output logic  [7:0] o_wloop_wb15,
+	output logic  [7:0] o_wloop_wb16,
+	output logic  [7:0] o_wloop_wb17,
+	output logic  [7:0] o_wloop_wb18,
+	output logic  [7:0] o_wloop_wb19,
+	output logic  [7:0] o_wloop_wb20,
+	output logic  [7:0] o_wloop_wb21,
+	output logic  [7:0] o_wloop_wb22,
+	output logic  [7:0] o_wloop_wb23,
+	output logic  [7:0] o_wloop_wb24,
+	output logic  [7:0] o_wloop_wb25,
+	output logic  [7:0] o_wloop_wb26,
+	output logic  [7:0] o_wloop_wb27,
+	output logic  [7:0] o_wloop_wb28,
+	output logic  [7:0] o_wloop_wb29,
+	output logic  [7:0] o_wloop_wb30,
+	output logic  [7:0] o_wloop_wb31,
+	output logic  [7:0] o_wloop_wb32,
+	output logic  [7:0] o_wloop_wb33
 );
 
 	assign o_d018        = in_d018;
@@ -387,5 +455,39 @@ module cap_vic_wr (
 	assign o_wloop_w2930_val = in_wloop_w2930_val;
 	assign o_wloop_w292e_pc  = in_wloop_w292e_pc;
 	assign o_wloop_w2930_pc  = in_wloop_w2930_pc;
+	assign o_wloop_wb0  = in_wloop_wb0;
+	assign o_wloop_wb1  = in_wloop_wb1;
+	assign o_wloop_wb2  = in_wloop_wb2;
+	assign o_wloop_wb3  = in_wloop_wb3;
+	assign o_wloop_wb4  = in_wloop_wb4;
+	assign o_wloop_wb5  = in_wloop_wb5;
+	assign o_wloop_wb6  = in_wloop_wb6;
+	assign o_wloop_wb7  = in_wloop_wb7;
+	assign o_wloop_wb8  = in_wloop_wb8;
+	assign o_wloop_wb9  = in_wloop_wb9;
+	assign o_wloop_wb10 = in_wloop_wb10;
+	assign o_wloop_wb11 = in_wloop_wb11;
+	assign o_wloop_wb12 = in_wloop_wb12;
+	assign o_wloop_wb13 = in_wloop_wb13;
+	assign o_wloop_wb14 = in_wloop_wb14;
+	assign o_wloop_wb15 = in_wloop_wb15;
+	assign o_wloop_wb16 = in_wloop_wb16;
+	assign o_wloop_wb17 = in_wloop_wb17;
+	assign o_wloop_wb18 = in_wloop_wb18;
+	assign o_wloop_wb19 = in_wloop_wb19;
+	assign o_wloop_wb20 = in_wloop_wb20;
+	assign o_wloop_wb21 = in_wloop_wb21;
+	assign o_wloop_wb22 = in_wloop_wb22;
+	assign o_wloop_wb23 = in_wloop_wb23;
+	assign o_wloop_wb24 = in_wloop_wb24;
+	assign o_wloop_wb25 = in_wloop_wb25;
+	assign o_wloop_wb26 = in_wloop_wb26;
+	assign o_wloop_wb27 = in_wloop_wb27;
+	assign o_wloop_wb28 = in_wloop_wb28;
+	assign o_wloop_wb29 = in_wloop_wb29;
+	assign o_wloop_wb30 = in_wloop_wb30;
+	assign o_wloop_wb31 = in_wloop_wb31;
+	assign o_wloop_wb32 = in_wloop_wb32;
+	assign o_wloop_wb33 = in_wloop_wb33;
 
 endmodule

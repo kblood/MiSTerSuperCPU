@@ -406,6 +406,45 @@ port(
 	-- so the actual source operand feeding them can be located.
 	dbg_wloop_w292e_pc   : out std_logic_vector(23 downto 0);
 	dbg_wloop_w2930_pc   : out std_logic_vector(23 downto 0);
+	-- 46th pass (Wolf3D freeze, 2026-08-27): raw code-byte dump at
+	-- $0855-$0876 (34 bytes), bracketing the two STA instructions (at
+	-- $0862 and $086C per the 45th pass's w292e_pc/w2930_pc) that wrote
+	-- the now-permanently-zero step deltas $292E/$2930, to disassemble
+	-- why the writer never refreshes them to a nonzero value again.
+	dbg_wloop_wb0        : out std_logic_vector(7 downto 0);
+	dbg_wloop_wb1        : out std_logic_vector(7 downto 0);
+	dbg_wloop_wb2        : out std_logic_vector(7 downto 0);
+	dbg_wloop_wb3        : out std_logic_vector(7 downto 0);
+	dbg_wloop_wb4        : out std_logic_vector(7 downto 0);
+	dbg_wloop_wb5        : out std_logic_vector(7 downto 0);
+	dbg_wloop_wb6        : out std_logic_vector(7 downto 0);
+	dbg_wloop_wb7        : out std_logic_vector(7 downto 0);
+	dbg_wloop_wb8        : out std_logic_vector(7 downto 0);
+	dbg_wloop_wb9        : out std_logic_vector(7 downto 0);
+	dbg_wloop_wb10       : out std_logic_vector(7 downto 0);
+	dbg_wloop_wb11       : out std_logic_vector(7 downto 0);
+	dbg_wloop_wb12       : out std_logic_vector(7 downto 0);
+	dbg_wloop_wb13       : out std_logic_vector(7 downto 0);
+	dbg_wloop_wb14       : out std_logic_vector(7 downto 0);
+	dbg_wloop_wb15       : out std_logic_vector(7 downto 0);
+	dbg_wloop_wb16       : out std_logic_vector(7 downto 0);
+	dbg_wloop_wb17       : out std_logic_vector(7 downto 0);
+	dbg_wloop_wb18       : out std_logic_vector(7 downto 0);
+	dbg_wloop_wb19       : out std_logic_vector(7 downto 0);
+	dbg_wloop_wb20       : out std_logic_vector(7 downto 0);
+	dbg_wloop_wb21       : out std_logic_vector(7 downto 0);
+	dbg_wloop_wb22       : out std_logic_vector(7 downto 0);
+	dbg_wloop_wb23       : out std_logic_vector(7 downto 0);
+	dbg_wloop_wb24       : out std_logic_vector(7 downto 0);
+	dbg_wloop_wb25       : out std_logic_vector(7 downto 0);
+	dbg_wloop_wb26       : out std_logic_vector(7 downto 0);
+	dbg_wloop_wb27       : out std_logic_vector(7 downto 0);
+	dbg_wloop_wb28       : out std_logic_vector(7 downto 0);
+	dbg_wloop_wb29       : out std_logic_vector(7 downto 0);
+	dbg_wloop_wb30       : out std_logic_vector(7 downto 0);
+	dbg_wloop_wb31       : out std_logic_vector(7 downto 0);
+	dbg_wloop_wb32       : out std_logic_vector(7 downto 0);
+	dbg_wloop_wb33       : out std_logic_vector(7 downto 0);
 	-- v228: I-flag diagnostics. scpu_iclr=1 if SCPU's I-flag ever
 	-- observed at 0; irq_vec_count counts $FFFE/$FFFF reads (IRQ
 	-- vector fetches); min_p = lowest dbg_p_816 ever observed.
@@ -1326,6 +1365,42 @@ signal wloop_w2930_cnt_r : std_logic_vector(7 downto 0) := (others => '0');
 signal wloop_w2930_val_r : std_logic_vector(7 downto 0) := (others => '0');
 signal wloop_w292e_pc_r : std_logic_vector(23 downto 0) := (others => '0');
 signal wloop_w2930_pc_r : std_logic_vector(23 downto 0) := (others => '0');
+-- 46th pass: raw code-byte dump at $0855-$0876 (34 bytes), bracketing
+-- the two STA instructions that last wrote $292E/$2930.
+signal wloop_wb0_r  : std_logic_vector(7 downto 0) := (others => '0');
+signal wloop_wb1_r  : std_logic_vector(7 downto 0) := (others => '0');
+signal wloop_wb2_r  : std_logic_vector(7 downto 0) := (others => '0');
+signal wloop_wb3_r  : std_logic_vector(7 downto 0) := (others => '0');
+signal wloop_wb4_r  : std_logic_vector(7 downto 0) := (others => '0');
+signal wloop_wb5_r  : std_logic_vector(7 downto 0) := (others => '0');
+signal wloop_wb6_r  : std_logic_vector(7 downto 0) := (others => '0');
+signal wloop_wb7_r  : std_logic_vector(7 downto 0) := (others => '0');
+signal wloop_wb8_r  : std_logic_vector(7 downto 0) := (others => '0');
+signal wloop_wb9_r  : std_logic_vector(7 downto 0) := (others => '0');
+signal wloop_wb10_r : std_logic_vector(7 downto 0) := (others => '0');
+signal wloop_wb11_r : std_logic_vector(7 downto 0) := (others => '0');
+signal wloop_wb12_r : std_logic_vector(7 downto 0) := (others => '0');
+signal wloop_wb13_r : std_logic_vector(7 downto 0) := (others => '0');
+signal wloop_wb14_r : std_logic_vector(7 downto 0) := (others => '0');
+signal wloop_wb15_r : std_logic_vector(7 downto 0) := (others => '0');
+signal wloop_wb16_r : std_logic_vector(7 downto 0) := (others => '0');
+signal wloop_wb17_r : std_logic_vector(7 downto 0) := (others => '0');
+signal wloop_wb18_r : std_logic_vector(7 downto 0) := (others => '0');
+signal wloop_wb19_r : std_logic_vector(7 downto 0) := (others => '0');
+signal wloop_wb20_r : std_logic_vector(7 downto 0) := (others => '0');
+signal wloop_wb21_r : std_logic_vector(7 downto 0) := (others => '0');
+signal wloop_wb22_r : std_logic_vector(7 downto 0) := (others => '0');
+signal wloop_wb23_r : std_logic_vector(7 downto 0) := (others => '0');
+signal wloop_wb24_r : std_logic_vector(7 downto 0) := (others => '0');
+signal wloop_wb25_r : std_logic_vector(7 downto 0) := (others => '0');
+signal wloop_wb26_r : std_logic_vector(7 downto 0) := (others => '0');
+signal wloop_wb27_r : std_logic_vector(7 downto 0) := (others => '0');
+signal wloop_wb28_r : std_logic_vector(7 downto 0) := (others => '0');
+signal wloop_wb29_r : std_logic_vector(7 downto 0) := (others => '0');
+signal wloop_wb30_r : std_logic_vector(7 downto 0) := (others => '0');
+signal wloop_wb31_r : std_logic_vector(7 downto 0) := (others => '0');
+signal wloop_wb32_r : std_logic_vector(7 downto 0) := (others => '0');
+signal wloop_wb33_r : std_logic_vector(7 downto 0) := (others => '0');
 -- v228: I-flag diagnostics for SCPU.
 --  scpu_iclr_r = '1' once dbg_p_816(2) was ever observed = 0 with SCPU
 --                active. If stays '0', SCPU never reaches I=0 — IRQ off.
@@ -6131,6 +6206,146 @@ begin
 				   and (supercpu_en = '0' or addr_hi_816 = x"00") then
 					wloop_d2930_r <= std_logic_vector(cpuDi);
 				end if;
+				-- 46th pass: raw code-byte dump at $0855-$0876 (34 bytes),
+				-- bracketing the two STA instructions ($0862/$086C per the
+				-- 45th pass's w292e_pc/w2930_pc) that last wrote $292E/$2930,
+				-- to disassemble why the writer never refreshes them again.
+				if cpuAddr_pre = x"0855"
+				   and (supercpu_en = '0' or addr_hi_816 = x"00") then
+					wloop_wb0_r <= std_logic_vector(cpuDi);
+				end if;
+				if cpuAddr_pre = x"0856"
+				   and (supercpu_en = '0' or addr_hi_816 = x"00") then
+					wloop_wb1_r <= std_logic_vector(cpuDi);
+				end if;
+				if cpuAddr_pre = x"0857"
+				   and (supercpu_en = '0' or addr_hi_816 = x"00") then
+					wloop_wb2_r <= std_logic_vector(cpuDi);
+				end if;
+				if cpuAddr_pre = x"0858"
+				   and (supercpu_en = '0' or addr_hi_816 = x"00") then
+					wloop_wb3_r <= std_logic_vector(cpuDi);
+				end if;
+				if cpuAddr_pre = x"0859"
+				   and (supercpu_en = '0' or addr_hi_816 = x"00") then
+					wloop_wb4_r <= std_logic_vector(cpuDi);
+				end if;
+				if cpuAddr_pre = x"085A"
+				   and (supercpu_en = '0' or addr_hi_816 = x"00") then
+					wloop_wb5_r <= std_logic_vector(cpuDi);
+				end if;
+				if cpuAddr_pre = x"085B"
+				   and (supercpu_en = '0' or addr_hi_816 = x"00") then
+					wloop_wb6_r <= std_logic_vector(cpuDi);
+				end if;
+				if cpuAddr_pre = x"085C"
+				   and (supercpu_en = '0' or addr_hi_816 = x"00") then
+					wloop_wb7_r <= std_logic_vector(cpuDi);
+				end if;
+				if cpuAddr_pre = x"085D"
+				   and (supercpu_en = '0' or addr_hi_816 = x"00") then
+					wloop_wb8_r <= std_logic_vector(cpuDi);
+				end if;
+				if cpuAddr_pre = x"085E"
+				   and (supercpu_en = '0' or addr_hi_816 = x"00") then
+					wloop_wb9_r <= std_logic_vector(cpuDi);
+				end if;
+				if cpuAddr_pre = x"085F"
+				   and (supercpu_en = '0' or addr_hi_816 = x"00") then
+					wloop_wb10_r <= std_logic_vector(cpuDi);
+				end if;
+				if cpuAddr_pre = x"0860"
+				   and (supercpu_en = '0' or addr_hi_816 = x"00") then
+					wloop_wb11_r <= std_logic_vector(cpuDi);
+				end if;
+				if cpuAddr_pre = x"0861"
+				   and (supercpu_en = '0' or addr_hi_816 = x"00") then
+					wloop_wb12_r <= std_logic_vector(cpuDi);
+				end if;
+				if cpuAddr_pre = x"0862"
+				   and (supercpu_en = '0' or addr_hi_816 = x"00") then
+					wloop_wb13_r <= std_logic_vector(cpuDi);
+				end if;
+				if cpuAddr_pre = x"0863"
+				   and (supercpu_en = '0' or addr_hi_816 = x"00") then
+					wloop_wb14_r <= std_logic_vector(cpuDi);
+				end if;
+				if cpuAddr_pre = x"0864"
+				   and (supercpu_en = '0' or addr_hi_816 = x"00") then
+					wloop_wb15_r <= std_logic_vector(cpuDi);
+				end if;
+				if cpuAddr_pre = x"0865"
+				   and (supercpu_en = '0' or addr_hi_816 = x"00") then
+					wloop_wb16_r <= std_logic_vector(cpuDi);
+				end if;
+				if cpuAddr_pre = x"0866"
+				   and (supercpu_en = '0' or addr_hi_816 = x"00") then
+					wloop_wb17_r <= std_logic_vector(cpuDi);
+				end if;
+				if cpuAddr_pre = x"0867"
+				   and (supercpu_en = '0' or addr_hi_816 = x"00") then
+					wloop_wb18_r <= std_logic_vector(cpuDi);
+				end if;
+				if cpuAddr_pre = x"0868"
+				   and (supercpu_en = '0' or addr_hi_816 = x"00") then
+					wloop_wb19_r <= std_logic_vector(cpuDi);
+				end if;
+				if cpuAddr_pre = x"0869"
+				   and (supercpu_en = '0' or addr_hi_816 = x"00") then
+					wloop_wb20_r <= std_logic_vector(cpuDi);
+				end if;
+				if cpuAddr_pre = x"086A"
+				   and (supercpu_en = '0' or addr_hi_816 = x"00") then
+					wloop_wb21_r <= std_logic_vector(cpuDi);
+				end if;
+				if cpuAddr_pre = x"086B"
+				   and (supercpu_en = '0' or addr_hi_816 = x"00") then
+					wloop_wb22_r <= std_logic_vector(cpuDi);
+				end if;
+				if cpuAddr_pre = x"086C"
+				   and (supercpu_en = '0' or addr_hi_816 = x"00") then
+					wloop_wb23_r <= std_logic_vector(cpuDi);
+				end if;
+				if cpuAddr_pre = x"086D"
+				   and (supercpu_en = '0' or addr_hi_816 = x"00") then
+					wloop_wb24_r <= std_logic_vector(cpuDi);
+				end if;
+				if cpuAddr_pre = x"086E"
+				   and (supercpu_en = '0' or addr_hi_816 = x"00") then
+					wloop_wb25_r <= std_logic_vector(cpuDi);
+				end if;
+				if cpuAddr_pre = x"086F"
+				   and (supercpu_en = '0' or addr_hi_816 = x"00") then
+					wloop_wb26_r <= std_logic_vector(cpuDi);
+				end if;
+				if cpuAddr_pre = x"0870"
+				   and (supercpu_en = '0' or addr_hi_816 = x"00") then
+					wloop_wb27_r <= std_logic_vector(cpuDi);
+				end if;
+				if cpuAddr_pre = x"0871"
+				   and (supercpu_en = '0' or addr_hi_816 = x"00") then
+					wloop_wb28_r <= std_logic_vector(cpuDi);
+				end if;
+				if cpuAddr_pre = x"0872"
+				   and (supercpu_en = '0' or addr_hi_816 = x"00") then
+					wloop_wb29_r <= std_logic_vector(cpuDi);
+				end if;
+				if cpuAddr_pre = x"0873"
+				   and (supercpu_en = '0' or addr_hi_816 = x"00") then
+					wloop_wb30_r <= std_logic_vector(cpuDi);
+				end if;
+				if cpuAddr_pre = x"0874"
+				   and (supercpu_en = '0' or addr_hi_816 = x"00") then
+					wloop_wb31_r <= std_logic_vector(cpuDi);
+				end if;
+				if cpuAddr_pre = x"0875"
+				   and (supercpu_en = '0' or addr_hi_816 = x"00") then
+					wloop_wb32_r <= std_logic_vector(cpuDi);
+				end if;
+				if cpuAddr_pre = x"0876"
+				   and (supercpu_en = '0' or addr_hi_816 = x"00") then
+					wloop_wb33_r <= std_logic_vector(cpuDi);
+				end if;
 				-- v341 doom bitmap probe: latch reads of $00:$1D02/$1D04
 				-- (page-flip handshake). Gate to bank $00 in SCPU mode so
 				-- bank-$XX:$1D02 in JIT code doesn't shadow these.
@@ -6851,6 +7066,40 @@ dbg_wloop_w2930_cnt  <= wloop_w2930_cnt_r;
 dbg_wloop_w2930_val  <= wloop_w2930_val_r;
 dbg_wloop_w292e_pc   <= wloop_w292e_pc_r;
 dbg_wloop_w2930_pc   <= wloop_w2930_pc_r;
+dbg_wloop_wb0        <= wloop_wb0_r;
+dbg_wloop_wb1        <= wloop_wb1_r;
+dbg_wloop_wb2        <= wloop_wb2_r;
+dbg_wloop_wb3        <= wloop_wb3_r;
+dbg_wloop_wb4        <= wloop_wb4_r;
+dbg_wloop_wb5        <= wloop_wb5_r;
+dbg_wloop_wb6        <= wloop_wb6_r;
+dbg_wloop_wb7        <= wloop_wb7_r;
+dbg_wloop_wb8        <= wloop_wb8_r;
+dbg_wloop_wb9        <= wloop_wb9_r;
+dbg_wloop_wb10       <= wloop_wb10_r;
+dbg_wloop_wb11       <= wloop_wb11_r;
+dbg_wloop_wb12       <= wloop_wb12_r;
+dbg_wloop_wb13       <= wloop_wb13_r;
+dbg_wloop_wb14       <= wloop_wb14_r;
+dbg_wloop_wb15       <= wloop_wb15_r;
+dbg_wloop_wb16       <= wloop_wb16_r;
+dbg_wloop_wb17       <= wloop_wb17_r;
+dbg_wloop_wb18       <= wloop_wb18_r;
+dbg_wloop_wb19       <= wloop_wb19_r;
+dbg_wloop_wb20       <= wloop_wb20_r;
+dbg_wloop_wb21       <= wloop_wb21_r;
+dbg_wloop_wb22       <= wloop_wb22_r;
+dbg_wloop_wb23       <= wloop_wb23_r;
+dbg_wloop_wb24       <= wloop_wb24_r;
+dbg_wloop_wb25       <= wloop_wb25_r;
+dbg_wloop_wb26       <= wloop_wb26_r;
+dbg_wloop_wb27       <= wloop_wb27_r;
+dbg_wloop_wb28       <= wloop_wb28_r;
+dbg_wloop_wb29       <= wloop_wb29_r;
+dbg_wloop_wb30       <= wloop_wb30_r;
+dbg_wloop_wb31       <= wloop_wb31_r;
+dbg_wloop_wb32       <= wloop_wb32_r;
+dbg_wloop_wb33       <= wloop_wb33_r;
 dbg_scpu_iclr        <= scpu_iclr_r;
 dbg_irq_vec_count    <= std_logic_vector(irq_vec_count_r);
 dbg_min_p            <= min_p_r;

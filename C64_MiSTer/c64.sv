@@ -1470,6 +1470,40 @@ wire  [7:0] scpu_dbg_wloop_w2930_cnt;
 wire  [7:0] scpu_dbg_wloop_w2930_val;
 wire [23:0] scpu_dbg_wloop_w292e_pc;
 wire [23:0] scpu_dbg_wloop_w2930_pc;
+wire  [7:0] scpu_dbg_wloop_wb0;
+wire  [7:0] scpu_dbg_wloop_wb1;
+wire  [7:0] scpu_dbg_wloop_wb2;
+wire  [7:0] scpu_dbg_wloop_wb3;
+wire  [7:0] scpu_dbg_wloop_wb4;
+wire  [7:0] scpu_dbg_wloop_wb5;
+wire  [7:0] scpu_dbg_wloop_wb6;
+wire  [7:0] scpu_dbg_wloop_wb7;
+wire  [7:0] scpu_dbg_wloop_wb8;
+wire  [7:0] scpu_dbg_wloop_wb9;
+wire  [7:0] scpu_dbg_wloop_wb10;
+wire  [7:0] scpu_dbg_wloop_wb11;
+wire  [7:0] scpu_dbg_wloop_wb12;
+wire  [7:0] scpu_dbg_wloop_wb13;
+wire  [7:0] scpu_dbg_wloop_wb14;
+wire  [7:0] scpu_dbg_wloop_wb15;
+wire  [7:0] scpu_dbg_wloop_wb16;
+wire  [7:0] scpu_dbg_wloop_wb17;
+wire  [7:0] scpu_dbg_wloop_wb18;
+wire  [7:0] scpu_dbg_wloop_wb19;
+wire  [7:0] scpu_dbg_wloop_wb20;
+wire  [7:0] scpu_dbg_wloop_wb21;
+wire  [7:0] scpu_dbg_wloop_wb22;
+wire  [7:0] scpu_dbg_wloop_wb23;
+wire  [7:0] scpu_dbg_wloop_wb24;
+wire  [7:0] scpu_dbg_wloop_wb25;
+wire  [7:0] scpu_dbg_wloop_wb26;
+wire  [7:0] scpu_dbg_wloop_wb27;
+wire  [7:0] scpu_dbg_wloop_wb28;
+wire  [7:0] scpu_dbg_wloop_wb29;
+wire  [7:0] scpu_dbg_wloop_wb30;
+wire  [7:0] scpu_dbg_wloop_wb31;
+wire  [7:0] scpu_dbg_wloop_wb32;
+wire  [7:0] scpu_dbg_wloop_wb33;
 wire        scpu_dbg_scpu_iclr;
 wire [15:0] scpu_dbg_irq_vec_count;
 wire  [7:0] scpu_dbg_min_p;
@@ -1897,6 +1931,40 @@ cap_vic_wr u_cap_vic_wr (
 	.in_wloop_w2930_val (scpu_dbg_wloop_w2930_val),
 	.in_wloop_w292e_pc (scpu_dbg_wloop_w292e_pc),
 	.in_wloop_w2930_pc (scpu_dbg_wloop_w2930_pc),
+	.in_wloop_wb0  (scpu_dbg_wloop_wb0),
+	.in_wloop_wb1  (scpu_dbg_wloop_wb1),
+	.in_wloop_wb2  (scpu_dbg_wloop_wb2),
+	.in_wloop_wb3  (scpu_dbg_wloop_wb3),
+	.in_wloop_wb4  (scpu_dbg_wloop_wb4),
+	.in_wloop_wb5  (scpu_dbg_wloop_wb5),
+	.in_wloop_wb6  (scpu_dbg_wloop_wb6),
+	.in_wloop_wb7  (scpu_dbg_wloop_wb7),
+	.in_wloop_wb8  (scpu_dbg_wloop_wb8),
+	.in_wloop_wb9  (scpu_dbg_wloop_wb9),
+	.in_wloop_wb10 (scpu_dbg_wloop_wb10),
+	.in_wloop_wb11 (scpu_dbg_wloop_wb11),
+	.in_wloop_wb12 (scpu_dbg_wloop_wb12),
+	.in_wloop_wb13 (scpu_dbg_wloop_wb13),
+	.in_wloop_wb14 (scpu_dbg_wloop_wb14),
+	.in_wloop_wb15 (scpu_dbg_wloop_wb15),
+	.in_wloop_wb16 (scpu_dbg_wloop_wb16),
+	.in_wloop_wb17 (scpu_dbg_wloop_wb17),
+	.in_wloop_wb18 (scpu_dbg_wloop_wb18),
+	.in_wloop_wb19 (scpu_dbg_wloop_wb19),
+	.in_wloop_wb20 (scpu_dbg_wloop_wb20),
+	.in_wloop_wb21 (scpu_dbg_wloop_wb21),
+	.in_wloop_wb22 (scpu_dbg_wloop_wb22),
+	.in_wloop_wb23 (scpu_dbg_wloop_wb23),
+	.in_wloop_wb24 (scpu_dbg_wloop_wb24),
+	.in_wloop_wb25 (scpu_dbg_wloop_wb25),
+	.in_wloop_wb26 (scpu_dbg_wloop_wb26),
+	.in_wloop_wb27 (scpu_dbg_wloop_wb27),
+	.in_wloop_wb28 (scpu_dbg_wloop_wb28),
+	.in_wloop_wb29 (scpu_dbg_wloop_wb29),
+	.in_wloop_wb30 (scpu_dbg_wloop_wb30),
+	.in_wloop_wb31 (scpu_dbg_wloop_wb31),
+	.in_wloop_wb32 (scpu_dbg_wloop_wb32),
+	.in_wloop_wb33 (scpu_dbg_wloop_wb33),
 	.o_d018        (dbg_pool.vic_d018),
 	.o_d016        (dbg_pool.vic_d016),
 	.o_dd00        (dbg_pool.vic_dd00),
@@ -2021,7 +2089,41 @@ cap_vic_wr u_cap_vic_wr (
 	.o_wloop_w2930_cnt (dbg_pool.wloop_w2930_cnt),
 	.o_wloop_w2930_val (dbg_pool.wloop_w2930_val),
 	.o_wloop_w292e_pc (dbg_pool.wloop_w292e_pc),
-	.o_wloop_w2930_pc (dbg_pool.wloop_w2930_pc)
+	.o_wloop_w2930_pc (dbg_pool.wloop_w2930_pc),
+	.o_wloop_wb0  (dbg_pool.wloop_wb0),
+	.o_wloop_wb1  (dbg_pool.wloop_wb1),
+	.o_wloop_wb2  (dbg_pool.wloop_wb2),
+	.o_wloop_wb3  (dbg_pool.wloop_wb3),
+	.o_wloop_wb4  (dbg_pool.wloop_wb4),
+	.o_wloop_wb5  (dbg_pool.wloop_wb5),
+	.o_wloop_wb6  (dbg_pool.wloop_wb6),
+	.o_wloop_wb7  (dbg_pool.wloop_wb7),
+	.o_wloop_wb8  (dbg_pool.wloop_wb8),
+	.o_wloop_wb9  (dbg_pool.wloop_wb9),
+	.o_wloop_wb10 (dbg_pool.wloop_wb10),
+	.o_wloop_wb11 (dbg_pool.wloop_wb11),
+	.o_wloop_wb12 (dbg_pool.wloop_wb12),
+	.o_wloop_wb13 (dbg_pool.wloop_wb13),
+	.o_wloop_wb14 (dbg_pool.wloop_wb14),
+	.o_wloop_wb15 (dbg_pool.wloop_wb15),
+	.o_wloop_wb16 (dbg_pool.wloop_wb16),
+	.o_wloop_wb17 (dbg_pool.wloop_wb17),
+	.o_wloop_wb18 (dbg_pool.wloop_wb18),
+	.o_wloop_wb19 (dbg_pool.wloop_wb19),
+	.o_wloop_wb20 (dbg_pool.wloop_wb20),
+	.o_wloop_wb21 (dbg_pool.wloop_wb21),
+	.o_wloop_wb22 (dbg_pool.wloop_wb22),
+	.o_wloop_wb23 (dbg_pool.wloop_wb23),
+	.o_wloop_wb24 (dbg_pool.wloop_wb24),
+	.o_wloop_wb25 (dbg_pool.wloop_wb25),
+	.o_wloop_wb26 (dbg_pool.wloop_wb26),
+	.o_wloop_wb27 (dbg_pool.wloop_wb27),
+	.o_wloop_wb28 (dbg_pool.wloop_wb28),
+	.o_wloop_wb29 (dbg_pool.wloop_wb29),
+	.o_wloop_wb30 (dbg_pool.wloop_wb30),
+	.o_wloop_wb31 (dbg_pool.wloop_wb31),
+	.o_wloop_wb32 (dbg_pool.wloop_wb32),
+	.o_wloop_wb33 (dbg_pool.wloop_wb33)
 );
 `else
 assign dbg_pool.vic_d018         = '0;
@@ -2149,6 +2251,40 @@ assign dbg_pool.wloop_w2930_cnt  = '0;
 assign dbg_pool.wloop_w2930_val  = '0;
 assign dbg_pool.wloop_w292e_pc   = '0;
 assign dbg_pool.wloop_w2930_pc   = '0;
+assign dbg_pool.wloop_wb0        = '0;
+assign dbg_pool.wloop_wb1        = '0;
+assign dbg_pool.wloop_wb2        = '0;
+assign dbg_pool.wloop_wb3        = '0;
+assign dbg_pool.wloop_wb4        = '0;
+assign dbg_pool.wloop_wb5        = '0;
+assign dbg_pool.wloop_wb6        = '0;
+assign dbg_pool.wloop_wb7        = '0;
+assign dbg_pool.wloop_wb8        = '0;
+assign dbg_pool.wloop_wb9        = '0;
+assign dbg_pool.wloop_wb10       = '0;
+assign dbg_pool.wloop_wb11       = '0;
+assign dbg_pool.wloop_wb12       = '0;
+assign dbg_pool.wloop_wb13       = '0;
+assign dbg_pool.wloop_wb14       = '0;
+assign dbg_pool.wloop_wb15       = '0;
+assign dbg_pool.wloop_wb16       = '0;
+assign dbg_pool.wloop_wb17       = '0;
+assign dbg_pool.wloop_wb18       = '0;
+assign dbg_pool.wloop_wb19       = '0;
+assign dbg_pool.wloop_wb20       = '0;
+assign dbg_pool.wloop_wb21       = '0;
+assign dbg_pool.wloop_wb22       = '0;
+assign dbg_pool.wloop_wb23       = '0;
+assign dbg_pool.wloop_wb24       = '0;
+assign dbg_pool.wloop_wb25       = '0;
+assign dbg_pool.wloop_wb26       = '0;
+assign dbg_pool.wloop_wb27       = '0;
+assign dbg_pool.wloop_wb28       = '0;
+assign dbg_pool.wloop_wb29       = '0;
+assign dbg_pool.wloop_wb30       = '0;
+assign dbg_pool.wloop_wb31       = '0;
+assign dbg_pool.wloop_wb32       = '0;
+assign dbg_pool.wloop_wb33       = '0;
 `endif
 
 `ifdef DBG_CAP_CPU_STATE
@@ -2730,6 +2866,40 @@ fpga64_sid_iec #(.SCPU_MCP_ACTIVE(MILESTONE_B ? 1'b1 : 1'b0)) fpga64
 	.dbg_wloop_w2930_val  (scpu_dbg_wloop_w2930_val),
 	.dbg_wloop_w292e_pc   (scpu_dbg_wloop_w292e_pc),
 	.dbg_wloop_w2930_pc   (scpu_dbg_wloop_w2930_pc),
+	.dbg_wloop_wb0        (scpu_dbg_wloop_wb0),
+	.dbg_wloop_wb1        (scpu_dbg_wloop_wb1),
+	.dbg_wloop_wb2        (scpu_dbg_wloop_wb2),
+	.dbg_wloop_wb3        (scpu_dbg_wloop_wb3),
+	.dbg_wloop_wb4        (scpu_dbg_wloop_wb4),
+	.dbg_wloop_wb5        (scpu_dbg_wloop_wb5),
+	.dbg_wloop_wb6        (scpu_dbg_wloop_wb6),
+	.dbg_wloop_wb7        (scpu_dbg_wloop_wb7),
+	.dbg_wloop_wb8        (scpu_dbg_wloop_wb8),
+	.dbg_wloop_wb9        (scpu_dbg_wloop_wb9),
+	.dbg_wloop_wb10       (scpu_dbg_wloop_wb10),
+	.dbg_wloop_wb11       (scpu_dbg_wloop_wb11),
+	.dbg_wloop_wb12       (scpu_dbg_wloop_wb12),
+	.dbg_wloop_wb13       (scpu_dbg_wloop_wb13),
+	.dbg_wloop_wb14       (scpu_dbg_wloop_wb14),
+	.dbg_wloop_wb15       (scpu_dbg_wloop_wb15),
+	.dbg_wloop_wb16       (scpu_dbg_wloop_wb16),
+	.dbg_wloop_wb17       (scpu_dbg_wloop_wb17),
+	.dbg_wloop_wb18       (scpu_dbg_wloop_wb18),
+	.dbg_wloop_wb19       (scpu_dbg_wloop_wb19),
+	.dbg_wloop_wb20       (scpu_dbg_wloop_wb20),
+	.dbg_wloop_wb21       (scpu_dbg_wloop_wb21),
+	.dbg_wloop_wb22       (scpu_dbg_wloop_wb22),
+	.dbg_wloop_wb23       (scpu_dbg_wloop_wb23),
+	.dbg_wloop_wb24       (scpu_dbg_wloop_wb24),
+	.dbg_wloop_wb25       (scpu_dbg_wloop_wb25),
+	.dbg_wloop_wb26       (scpu_dbg_wloop_wb26),
+	.dbg_wloop_wb27       (scpu_dbg_wloop_wb27),
+	.dbg_wloop_wb28       (scpu_dbg_wloop_wb28),
+	.dbg_wloop_wb29       (scpu_dbg_wloop_wb29),
+	.dbg_wloop_wb30       (scpu_dbg_wloop_wb30),
+	.dbg_wloop_wb31       (scpu_dbg_wloop_wb31),
+	.dbg_wloop_wb32       (scpu_dbg_wloop_wb32),
+	.dbg_wloop_wb33       (scpu_dbg_wloop_wb33),
 	.dbg_scpu_iclr        (scpu_dbg_scpu_iclr),
 	.dbg_irq_vec_count    (scpu_dbg_irq_vec_count),
 	.dbg_min_p            (scpu_dbg_min_p),
