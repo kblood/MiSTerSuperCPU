@@ -1515,6 +1515,11 @@ wire  [7:0] scpu_dbg_s89_addrL_lo;
 wire  [7:0] scpu_dbg_s89_addrL_hi;
 wire  [7:0] scpu_dbg_s89_valL;
 wire  [7:0] scpu_dbg_s80005c_cnt;
+wire  [7:0] scpu_dbg_s80005c_p0;
+wire  [7:0] scpu_dbg_s80005c_pc1_lo;
+wire  [7:0] scpu_dbg_s80005c_pc1_hi;
+wire  [7:0] scpu_dbg_s80005c_pc2_lo;
+wire  [7:0] scpu_dbg_s80005c_pc2_hi;
 wire        scpu_dbg_scpu_iclr;
 wire [15:0] scpu_dbg_irq_vec_count;
 wire  [7:0] scpu_dbg_min_p;
@@ -1987,6 +1992,11 @@ cap_vic_wr u_cap_vic_wr (
 	.in_s89_addrL_hi (scpu_dbg_s89_addrL_hi),
 	.in_s89_valL     (scpu_dbg_s89_valL),
 	.in_s80005c_cnt  (scpu_dbg_s80005c_cnt),
+	.in_s80005c_p0       (scpu_dbg_s80005c_p0),
+	.in_s80005c_pc1_lo   (scpu_dbg_s80005c_pc1_lo),
+	.in_s80005c_pc1_hi   (scpu_dbg_s80005c_pc1_hi),
+	.in_s80005c_pc2_lo   (scpu_dbg_s80005c_pc2_lo),
+	.in_s80005c_pc2_hi   (scpu_dbg_s80005c_pc2_hi),
 	.o_d018        (dbg_pool.vic_d018),
 	.o_d016        (dbg_pool.vic_d016),
 	.o_dd00        (dbg_pool.vic_dd00),
@@ -2156,7 +2166,12 @@ cap_vic_wr u_cap_vic_wr (
 	.o_s89_addrL_lo (dbg_pool.s89_addrL_lo),
 	.o_s89_addrL_hi (dbg_pool.s89_addrL_hi),
 	.o_s89_valL     (dbg_pool.s89_valL),
-	.o_s80005c_cnt  (dbg_pool.s80005c_cnt)
+	.o_s80005c_cnt  (dbg_pool.s80005c_cnt),
+	.o_s80005c_p0       (dbg_pool.s80005c_p0),
+	.o_s80005c_pc1_lo   (dbg_pool.s80005c_pc1_lo),
+	.o_s80005c_pc1_hi   (dbg_pool.s80005c_pc1_hi),
+	.o_s80005c_pc2_lo   (dbg_pool.s80005c_pc2_lo),
+	.o_s80005c_pc2_hi   (dbg_pool.s80005c_pc2_hi)
 );
 `else
 assign dbg_pool.vic_d018         = '0;
@@ -2329,6 +2344,11 @@ assign dbg_pool.s89_addrL_lo     = '0;
 assign dbg_pool.s89_addrL_hi     = '0;
 assign dbg_pool.s89_valL         = '0;
 assign dbg_pool.s80005c_cnt      = '0;
+assign dbg_pool.s80005c_p0       = '0;
+assign dbg_pool.s80005c_pc1_lo   = '0;
+assign dbg_pool.s80005c_pc1_hi   = '0;
+assign dbg_pool.s80005c_pc2_lo   = '0;
+assign dbg_pool.s80005c_pc2_hi   = '0;
 `endif
 
 `ifdef DBG_CAP_CPU_STATE
@@ -2955,6 +2975,11 @@ fpga64_sid_iec #(.SCPU_MCP_ACTIVE(MILESTONE_B ? 1'b1 : 1'b0)) fpga64
 	.dbg_s89_addrL_hi     (scpu_dbg_s89_addrL_hi),
 	.dbg_s89_valL         (scpu_dbg_s89_valL),
 	.dbg_s80005c_cnt      (scpu_dbg_s80005c_cnt),
+	.dbg_s80005c_p0       (scpu_dbg_s80005c_p0),
+	.dbg_s80005c_pc1_lo   (scpu_dbg_s80005c_pc1_lo),
+	.dbg_s80005c_pc1_hi   (scpu_dbg_s80005c_pc1_hi),
+	.dbg_s80005c_pc2_lo   (scpu_dbg_s80005c_pc2_lo),
+	.dbg_s80005c_pc2_hi   (scpu_dbg_s80005c_pc2_hi),
 	.dbg_scpu_iclr        (scpu_dbg_scpu_iclr),
 	.dbg_irq_vec_count    (scpu_dbg_irq_vec_count),
 	.dbg_min_p            (scpu_dbg_min_p),

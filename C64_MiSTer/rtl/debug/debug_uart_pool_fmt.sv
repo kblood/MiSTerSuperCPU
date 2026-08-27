@@ -215,6 +215,11 @@ module debug_uart_pool_fmt
 	reg  [7:0] lat_s89_addrL_hi;
 	reg  [7:0] lat_s89_valL;
 	reg  [7:0] lat_s80005c_cnt;
+	reg  [7:0] lat_s80005c_p0;
+	reg  [7:0] lat_s80005c_pc1_lo;
+	reg  [7:0] lat_s80005c_pc1_hi;
+	reg  [7:0] lat_s80005c_pc2_lo;
+	reg  [7:0] lat_s80005c_pc2_hi;
 	reg [15:0] lat_vic_race_hits;
 	reg [15:0] lat_cy;
 	reg [15:0] lat_jsr0, lat_jsr1, lat_jsr2, lat_jsr3;
@@ -350,7 +355,7 @@ module debug_uart_pool_fmt
 	// LINE_LEN=512 fits as a literal. Existing case items keep their
 	// 9'd literals unchanged; Verilog zero-extends them for the
 	// comparison, so no risk there.
-	localparam LINE_LEN = 10'd856;
+	localparam LINE_LEN = 10'd870;
 
 	reg [9:0] byte_idx;
 	reg       byte_pending;     // a byte has been latched but not sent
@@ -1438,7 +1443,24 @@ module debug_uart_pool_fmt
 			10'd852: line_byte = ":";
 			10'd853: line_byte = hex_nibble(lat_s80005c_cnt[7:4]);
 			10'd854: line_byte = hex_nibble(lat_s80005c_cnt[3:0]);
-			10'd855: line_byte = 8'h0A;
+			// 49th pass: P register at the $80:$005C entry (inherited
+			// flags, before its own SEP #$20) + next 2 opcode-fetch
+			// PCs, one-shot latched on the first hit.
+			10'd855: line_byte = " ";
+			10'd856: line_byte = "S";
+			10'd857: line_byte = "B";
+			10'd858: line_byte = ":";
+			10'd859: line_byte = hex_nibble(lat_s80005c_p0[7:4]);
+			10'd860: line_byte = hex_nibble(lat_s80005c_p0[3:0]);
+			10'd861: line_byte = hex_nibble(lat_s80005c_pc1_hi[7:4]);
+			10'd862: line_byte = hex_nibble(lat_s80005c_pc1_hi[3:0]);
+			10'd863: line_byte = hex_nibble(lat_s80005c_pc1_lo[7:4]);
+			10'd864: line_byte = hex_nibble(lat_s80005c_pc1_lo[3:0]);
+			10'd865: line_byte = hex_nibble(lat_s80005c_pc2_hi[7:4]);
+			10'd866: line_byte = hex_nibble(lat_s80005c_pc2_hi[3:0]);
+			10'd867: line_byte = hex_nibble(lat_s80005c_pc2_lo[7:4]);
+			10'd868: line_byte = hex_nibble(lat_s80005c_pc2_lo[3:0]);
+			10'd869: line_byte = 8'h0A;
 
 			default: line_byte = 8'h20;
 		endcase
@@ -1599,6 +1621,11 @@ module debug_uart_pool_fmt
 				lat_s89_addrL_hi  <= pool.s89_addrL_hi;
 				lat_s89_valL      <= pool.s89_valL;
 				lat_s80005c_cnt   <= pool.s80005c_cnt;
+				lat_s80005c_p0       <= pool.s80005c_p0;
+				lat_s80005c_pc1_lo   <= pool.s80005c_pc1_lo;
+				lat_s80005c_pc1_hi   <= pool.s80005c_pc1_hi;
+				lat_s80005c_pc2_lo   <= pool.s80005c_pc2_lo;
+				lat_s80005c_pc2_hi   <= pool.s80005c_pc2_hi;
 				lat_vic_race_hits <= pool.vic_race_hits;
 				lat_cy    <= pool.cnt_wr02;
 				lat_jsr0  <= pool.jsr_pc_t0;

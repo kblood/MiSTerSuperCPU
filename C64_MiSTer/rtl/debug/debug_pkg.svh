@@ -355,6 +355,12 @@ typedef struct packed {
 
   // 48th pass: opcode-fetch visit counter for bank $80 PC $005C.
   logic  [7:0] s80005c_cnt;
+  // 49th pass: P register at $80:$005C entry + next 2 opcode-fetch PCs.
+  logic  [7:0] s80005c_p0;
+  logic  [7:0] s80005c_pc1_lo;
+  logic  [7:0] s80005c_pc1_hi;
+  logic  [7:0] s80005c_pc2_lo;
+  logic  [7:0] s80005c_pc2_hi;
 
   // 2026-08-27 (Wolf3D bank-28 freeze, 13th pass): cross-requester bank-$00
   // race diagnostic. Counts how many times a bank-$00 sdram_eff_ce pulse from

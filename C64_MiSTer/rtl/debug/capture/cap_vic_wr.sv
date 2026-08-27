@@ -180,6 +180,11 @@ module cap_vic_wr (
 	input  logic  [7:0] in_s89_addrL_hi,
 	input  logic  [7:0] in_s89_valL,
 	input  logic  [7:0] in_s80005c_cnt,
+	input  logic  [7:0] in_s80005c_p0,
+	input  logic  [7:0] in_s80005c_pc1_lo,
+	input  logic  [7:0] in_s80005c_pc1_hi,
+	input  logic  [7:0] in_s80005c_pc2_lo,
+	input  logic  [7:0] in_s80005c_pc2_hi,
 
 	output logic  [7:0] o_d018,
 	output logic  [7:0] o_d016,
@@ -351,7 +356,12 @@ module cap_vic_wr (
 	output logic  [7:0] o_s89_addrL_lo,
 	output logic  [7:0] o_s89_addrL_hi,
 	output logic  [7:0] o_s89_valL,
-	output logic  [7:0] o_s80005c_cnt
+	output logic  [7:0] o_s80005c_cnt,
+	output logic  [7:0] o_s80005c_p0,
+	output logic  [7:0] o_s80005c_pc1_lo,
+	output logic  [7:0] o_s80005c_pc1_hi,
+	output logic  [7:0] o_s80005c_pc2_lo,
+	output logic  [7:0] o_s80005c_pc2_hi
 );
 
 	assign o_d018        = in_d018;
@@ -525,5 +535,10 @@ module cap_vic_wr (
 	assign o_s89_addrL_hi = in_s89_addrL_hi;
 	assign o_s89_valL     = in_s89_valL;
 	assign o_s80005c_cnt  = in_s80005c_cnt;
+	assign o_s80005c_p0       = in_s80005c_p0;
+	assign o_s80005c_pc1_lo   = in_s80005c_pc1_lo;
+	assign o_s80005c_pc1_hi   = in_s80005c_pc1_hi;
+	assign o_s80005c_pc2_lo   = in_s80005c_pc2_lo;
+	assign o_s80005c_pc2_hi   = in_s80005c_pc2_hi;
 
 endmodule

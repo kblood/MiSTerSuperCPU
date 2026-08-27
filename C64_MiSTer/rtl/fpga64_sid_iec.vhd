@@ -457,6 +457,11 @@ port(
 	dbg_s89_addrL_hi     : out std_logic_vector(7 downto 0);
 	dbg_s89_valL         : out std_logic_vector(7 downto 0);
 	dbg_s80005c_cnt      : out std_logic_vector(7 downto 0);
+	dbg_s80005c_p0       : out std_logic_vector(7 downto 0);
+	dbg_s80005c_pc1_lo   : out std_logic_vector(7 downto 0);
+	dbg_s80005c_pc1_hi   : out std_logic_vector(7 downto 0);
+	dbg_s80005c_pc2_lo   : out std_logic_vector(7 downto 0);
+	dbg_s80005c_pc2_hi   : out std_logic_vector(7 downto 0);
 	-- v228: I-flag diagnostics. scpu_iclr=1 if SCPU's I-flag ever
 	-- observed at 0; irq_vec_count counts $FFFE/$FFFF reads (IRQ
 	-- vector fetches); min_p = lowest dbg_p_816 ever observed.
@@ -1429,6 +1434,13 @@ signal s89tbl_wr_valL_r   : std_logic_vector(7 downto 0)  := (others => '0');
 -- JML target right after the bank-$20 clear loop (19th-pass finding)?
 -- Saturating visit counter, 0 = never reached in the captured run.
 signal s80005c_cnt_r      : std_logic_vector(7 downto 0)  := (others => '0');
+-- 49th pass: P register at the $80:$005C entry (inherited flags from
+-- the JML caller, before its own SEP #$20 executes) + next 2 opcode-
+-- fetch PCs, one-shot armed on the first hit only.
+signal s80005c_armed_r    : std_logic_vector(1 downto 0)  := "00";
+signal s80005c_p0_r       : std_logic_vector(7 downto 0)  := (others => '0');
+signal s80005c_pc1_r      : std_logic_vector(15 downto 0) := (others => '0');
+signal s80005c_pc2_r      : std_logic_vector(15 downto 0) := (others => '0');
 -- v228: I-flag diagnostics for SCPU.
 --  scpu_iclr_r = '1' once dbg_p_816(2) was ever observed = 0 with SCPU
 --                active. If stays '0', SCPU never reaches I=0 — IRQ off.
@@ -5701,6 +5713,32 @@ begin
 				end if;
 			end if;
 
+			-- 21st pass (RTL "49th pass"): the 48th pass's SA:01 proves
+			-- bank $80:$005C IS reached, but the pre-existing $292E/
+			-- $2930 write-snoop (W3:/PE:/P9:) shows the copy loop that
+			-- should live there never actually writes anything -- count
+			-- unchanged from the pre-session baseline. Leading
+			-- hypothesis: an M/X-flag desync at the JML boundary (the
+			-- loop's byte decode assumes native 16-bit X, inherited
+			-- from context, never independently confirmed on real HW)
+			-- makes CPX/BEQ exit with zero iterations. Capture the P
+			-- register AT the $80:$005C entry (before its own SEP #$20
+			-- executes -- this is the INHERITED flag state from the
+			-- JML) plus the next two opcode-fetch PCs, one-shot latched
+			-- (armed only on the FIRST $80:005C hit this session).
+			if opcode_fetch_pulse = '1' then
+				if cpu_pc_now = x"80005C" and s80005c_armed_r = "00" then
+					s80005c_p0_r    <= std_logic_vector(dbg_p_816_i);
+					s80005c_armed_r <= "01";
+				elsif s80005c_armed_r = "01" then
+					s80005c_pc1_r   <= cpu_pc_now(15 downto 0);
+					s80005c_armed_r <= "10";
+				elsif s80005c_armed_r = "10" then
+					s80005c_pc2_r   <= cpu_pc_now(15 downto 0);
+					s80005c_armed_r <= "11";
+				end if;
+			end if;
+
 			-- 20th pass: latch trig_seen_r the first time an OPCODE FETCH
 			-- (not a data read) lands outside loader.prg's own
 			-- $0700-$07DB code footprint, once armed. 29th pass: renamed
@@ -7174,6 +7212,11 @@ dbg_s89_addrL_lo     <= s89tbl_wr_addrL_r(7 downto 0);
 dbg_s89_addrL_hi     <= s89tbl_wr_addrL_r(15 downto 8);
 dbg_s89_valL         <= s89tbl_wr_valL_r;
 dbg_s80005c_cnt      <= s80005c_cnt_r;
+dbg_s80005c_p0       <= s80005c_p0_r;
+dbg_s80005c_pc1_lo   <= s80005c_pc1_r(7 downto 0);
+dbg_s80005c_pc1_hi   <= s80005c_pc1_r(15 downto 8);
+dbg_s80005c_pc2_lo   <= s80005c_pc2_r(7 downto 0);
+dbg_s80005c_pc2_hi   <= s80005c_pc2_r(15 downto 8);
 dbg_scpu_iclr        <= scpu_iclr_r;
 dbg_irq_vec_count    <= std_logic_vector(irq_vec_count_r);
 dbg_min_p            <= min_p_r;
