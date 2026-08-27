@@ -341,6 +341,18 @@ typedef struct packed {
   logic  [7:0] wloop_wb32;
   logic  [7:0] wloop_wb33;
 
+  // 47th pass: SuperRAM bank $89 $D2F0-$D320 write snoop.
+  logic  [7:0] s89_cnt;
+  logic  [7:0] s89_addr0_lo;
+  logic  [7:0] s89_addr0_hi;
+  logic  [7:0] s89_val0;
+  logic  [7:0] s89_pc0_lo;
+  logic  [7:0] s89_pc0_hi;
+  logic  [7:0] s89_pc0_bk;
+  logic  [7:0] s89_addrL_lo;
+  logic  [7:0] s89_addrL_hi;
+  logic  [7:0] s89_valL;
+
   // 2026-08-27 (Wolf3D bank-28 freeze, 13th pass): cross-requester bank-$00
   // race diagnostic. Counts how many times a bank-$00 sdram_eff_ce pulse from
   // one requester class (VIC / genuine-CPU / REU-hijack / IO) lands within a

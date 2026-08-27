@@ -204,6 +204,16 @@ module debug_uart_pool_fmt
 	reg  [7:0] lat_wloop_wb31;
 	reg  [7:0] lat_wloop_wb32;
 	reg  [7:0] lat_wloop_wb33;
+	reg  [7:0] lat_s89_cnt;
+	reg  [7:0] lat_s89_addr0_lo;
+	reg  [7:0] lat_s89_addr0_hi;
+	reg  [7:0] lat_s89_val0;
+	reg  [7:0] lat_s89_pc0_lo;
+	reg  [7:0] lat_s89_pc0_hi;
+	reg  [7:0] lat_s89_pc0_bk;
+	reg  [7:0] lat_s89_addrL_lo;
+	reg  [7:0] lat_s89_addrL_hi;
+	reg  [7:0] lat_s89_valL;
 	reg [15:0] lat_vic_race_hits;
 	reg [15:0] lat_cy;
 	reg [15:0] lat_jsr0, lat_jsr1, lat_jsr2, lat_jsr3;
@@ -339,7 +349,7 @@ module debug_uart_pool_fmt
 	// LINE_LEN=512 fits as a literal. Existing case items keep their
 	// 9'd literals unchanged; Verilog zero-extends them for the
 	// comparison, so no risk there.
-	localparam LINE_LEN = 10'd826;
+	localparam LINE_LEN = 10'd850;
 
 	reg [9:0] byte_idx;
 	reg       byte_pending;     // a byte has been latched but not sent
@@ -1391,7 +1401,34 @@ module debug_uart_pool_fmt
 			10'd822: line_byte = hex_nibble(lat_wloop_wb32[3:0]);
 			10'd823: line_byte = hex_nibble(lat_wloop_wb33[7:4]);
 			10'd824: line_byte = hex_nibble(lat_wloop_wb33[3:0]);
-			10'd825: line_byte = 8'h0A;
+			// 47th pass: SuperRAM bank $89 $D2F0-$D320 write snoop. cnt=how many
+			// writes hit the range (saturating); addr0/val0/pc0=first hit;
+			// addrL/valL=most recent hit. cnt=00 means never written.
+			10'd825: line_byte = " ";
+			10'd826: line_byte = "S";
+			10'd827: line_byte = "9";
+			10'd828: line_byte = ":";
+			10'd829: line_byte = hex_nibble(lat_s89_cnt[7:4]);
+			10'd830: line_byte = hex_nibble(lat_s89_cnt[3:0]);
+			10'd831: line_byte = hex_nibble(lat_s89_addr0_hi[7:4]);
+			10'd832: line_byte = hex_nibble(lat_s89_addr0_hi[3:0]);
+			10'd833: line_byte = hex_nibble(lat_s89_addr0_lo[7:4]);
+			10'd834: line_byte = hex_nibble(lat_s89_addr0_lo[3:0]);
+			10'd835: line_byte = hex_nibble(lat_s89_val0[7:4]);
+			10'd836: line_byte = hex_nibble(lat_s89_val0[3:0]);
+			10'd837: line_byte = hex_nibble(lat_s89_pc0_bk[7:4]);
+			10'd838: line_byte = hex_nibble(lat_s89_pc0_bk[3:0]);
+			10'd839: line_byte = hex_nibble(lat_s89_pc0_hi[7:4]);
+			10'd840: line_byte = hex_nibble(lat_s89_pc0_hi[3:0]);
+			10'd841: line_byte = hex_nibble(lat_s89_pc0_lo[7:4]);
+			10'd842: line_byte = hex_nibble(lat_s89_pc0_lo[3:0]);
+			10'd843: line_byte = hex_nibble(lat_s89_addrL_hi[7:4]);
+			10'd844: line_byte = hex_nibble(lat_s89_addrL_hi[3:0]);
+			10'd845: line_byte = hex_nibble(lat_s89_addrL_lo[7:4]);
+			10'd846: line_byte = hex_nibble(lat_s89_addrL_lo[3:0]);
+			10'd847: line_byte = hex_nibble(lat_s89_valL[7:4]);
+			10'd848: line_byte = hex_nibble(lat_s89_valL[3:0]);
+			10'd849: line_byte = 8'h0A;
 
 			default: line_byte = 8'h20;
 		endcase
@@ -1541,6 +1578,16 @@ module debug_uart_pool_fmt
 				lat_wloop_wb31    <= pool.wloop_wb31;
 				lat_wloop_wb32    <= pool.wloop_wb32;
 				lat_wloop_wb33    <= pool.wloop_wb33;
+				lat_s89_cnt       <= pool.s89_cnt;
+				lat_s89_addr0_lo  <= pool.s89_addr0_lo;
+				lat_s89_addr0_hi  <= pool.s89_addr0_hi;
+				lat_s89_val0      <= pool.s89_val0;
+				lat_s89_pc0_lo    <= pool.s89_pc0_lo;
+				lat_s89_pc0_hi    <= pool.s89_pc0_hi;
+				lat_s89_pc0_bk    <= pool.s89_pc0_bk;
+				lat_s89_addrL_lo  <= pool.s89_addrL_lo;
+				lat_s89_addrL_hi  <= pool.s89_addrL_hi;
+				lat_s89_valL      <= pool.s89_valL;
 				lat_vic_race_hits <= pool.vic_race_hits;
 				lat_cy    <= pool.cnt_wr02;
 				lat_jsr0  <= pool.jsr_pc_t0;

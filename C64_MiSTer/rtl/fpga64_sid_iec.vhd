@@ -445,6 +445,17 @@ port(
 	dbg_wloop_wb31       : out std_logic_vector(7 downto 0);
 	dbg_wloop_wb32       : out std_logic_vector(7 downto 0);
 	dbg_wloop_wb33       : out std_logic_vector(7 downto 0);
+	-- 47th pass: SuperRAM bank $89 $D2F0-$D320 write snoop (see s89tbl_wr_*_r).
+	dbg_s89_cnt          : out std_logic_vector(7 downto 0);
+	dbg_s89_addr0_lo     : out std_logic_vector(7 downto 0);
+	dbg_s89_addr0_hi     : out std_logic_vector(7 downto 0);
+	dbg_s89_val0         : out std_logic_vector(7 downto 0);
+	dbg_s89_pc0_lo       : out std_logic_vector(7 downto 0);
+	dbg_s89_pc0_hi       : out std_logic_vector(7 downto 0);
+	dbg_s89_pc0_bk       : out std_logic_vector(7 downto 0);
+	dbg_s89_addrL_lo     : out std_logic_vector(7 downto 0);
+	dbg_s89_addrL_hi     : out std_logic_vector(7 downto 0);
+	dbg_s89_valL         : out std_logic_vector(7 downto 0);
 	-- v228: I-flag diagnostics. scpu_iclr=1 if SCPU's I-flag ever
 	-- observed at 0; irq_vec_count counts $FFFE/$FFFF reads (IRQ
 	-- vector fetches); min_p = lowest dbg_p_816 ever observed.
@@ -1401,6 +1412,18 @@ signal wloop_wb30_r : std_logic_vector(7 downto 0) := (others => '0');
 signal wloop_wb31_r : std_logic_vector(7 downto 0) := (others => '0');
 signal wloop_wb32_r : std_logic_vector(7 downto 0) := (others => '0');
 signal wloop_wb33_r : std_logic_vector(7 downto 0) := (others => '0');
+-- 47th pass: write-bus-gated snoop of SuperRAM bank $89 $D2F0-$D320 (the
+-- step-delta table the 46th pass's WB:/WB2: disasm reads via
+-- SBC $89D3xx,X). VICE ground truth proved this table is a real nonzero
+-- ramp (17th-pass memory finding) -- this checks whether the loader ever
+-- WRITES it on MiSTer HW, and with what address/value/PC, direct proof
+-- instead of inferring from the post-hoc frozen-at-0 read.
+signal s89tbl_wr_cnt_r    : std_logic_vector(7 downto 0)  := (others => '0');
+signal s89tbl_wr_addr0_r  : std_logic_vector(15 downto 0) := (others => '0');
+signal s89tbl_wr_val0_r   : std_logic_vector(7 downto 0)  := (others => '0');
+signal s89tbl_wr_pc0_r    : std_logic_vector(23 downto 0) := (others => '0');
+signal s89tbl_wr_addrL_r  : std_logic_vector(15 downto 0) := (others => '0');
+signal s89tbl_wr_valL_r   : std_logic_vector(7 downto 0)  := (others => '0');
 -- v228: I-flag diagnostics for SCPU.
 --  scpu_iclr_r = '1' once dbg_p_816(2) was ever observed = 0 with SCPU
 --                active. If stays '0', SCPU never reaches I=0 — IRQ off.
@@ -5255,6 +5278,23 @@ begin
 					wloop_w2930_val_r <= std_logic_vector(cpuDo_pre);
 					wloop_w2930_pc_r  <= cpu_pc_now;
 				end if;
+				-- 47th pass: any write into SuperRAM bank $89, $D2F0-$D320
+				-- (the step-delta table). addr_hi_816=x"89" is the long-store
+				-- bank byte; cpuAddr_pre is the 16-bit offset within it.
+				if addr_hi_816 = x"89"
+				   and cpuAddr_pre >= x"D2F0"
+				   and cpuAddr_pre <= x"D320" then
+					if s89tbl_wr_cnt_r /= x"FF" then
+						s89tbl_wr_cnt_r <= std_logic_vector(unsigned(s89tbl_wr_cnt_r) + 1);
+					end if;
+					if s89tbl_wr_cnt_r = x"00" then
+						s89tbl_wr_addr0_r <= std_logic_vector(cpuAddr_pre);
+						s89tbl_wr_val0_r  <= std_logic_vector(cpuDo_pre);
+						s89tbl_wr_pc0_r   <= cpu_pc_now;
+					end if;
+					s89tbl_wr_addrL_r <= std_logic_vector(cpuAddr_pre);
+					s89tbl_wr_valL_r  <= std_logic_vector(cpuDo_pre);
+				end if;
 				if cpuAddr_pre = x"DF01" then
 					wr_df01_pc_r  <= cpu_pc_now;
 					wr_df01_val_r <= std_logic_vector(cpuDo_pre);
@@ -7100,6 +7140,16 @@ dbg_wloop_wb30       <= wloop_wb30_r;
 dbg_wloop_wb31       <= wloop_wb31_r;
 dbg_wloop_wb32       <= wloop_wb32_r;
 dbg_wloop_wb33       <= wloop_wb33_r;
+dbg_s89_cnt          <= s89tbl_wr_cnt_r;
+dbg_s89_addr0_lo     <= s89tbl_wr_addr0_r(7 downto 0);
+dbg_s89_addr0_hi     <= s89tbl_wr_addr0_r(15 downto 8);
+dbg_s89_val0         <= s89tbl_wr_val0_r;
+dbg_s89_pc0_lo       <= s89tbl_wr_pc0_r(7 downto 0);
+dbg_s89_pc0_hi       <= s89tbl_wr_pc0_r(15 downto 8);
+dbg_s89_pc0_bk       <= s89tbl_wr_pc0_r(23 downto 16);
+dbg_s89_addrL_lo     <= s89tbl_wr_addrL_r(7 downto 0);
+dbg_s89_addrL_hi     <= s89tbl_wr_addrL_r(15 downto 8);
+dbg_s89_valL         <= s89tbl_wr_valL_r;
 dbg_scpu_iclr        <= scpu_iclr_r;
 dbg_irq_vec_count    <= std_logic_vector(irq_vec_count_r);
 dbg_min_p            <= min_p_r;
