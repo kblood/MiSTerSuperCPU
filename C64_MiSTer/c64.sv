@@ -1152,11 +1152,30 @@ always @(posedge clk64) begin
 	// REQUIRED for fast bank-$00 reads (they pulse no cpu_cyc => no ramCE => no ce to
 	// capture on). Byte-equivalent to the step-2 ce-gated read at the consume edge in
 	// the 4-apart cadence (the bus addr is stable >=1 clk64 before the consumer latches).
-	bram_q      <= bank00_mem[sdram_eff_addr[15:0]];
-	is_bank00_q <= is_bank00;
+	// Write-forwarded: a same-cycle write to the tracked address is visible to the very
+	// next read of it immediately (matches VICE/real-SRAM semantics — no RAW staleness).
+	bram_q      <= (sdram_eff_ce & sdram_eff_we & is_bank00) ? sdram_eff_din
+	                                                          : bank00_mem[sdram_eff_addr[15:0]];
+	// This was captured UNCONDITIONALLY from whatever requester currently owns the
+	// shared sdram_eff_* bus, with no exclusion for io_cycle/ext_cycle DMA and no
+	// exclusion for writes. So a REU write to bank $00 (e.g. the REU-to-bank00-to-
+	// SuperRAM load pattern) sets is_bank00_q for one cycle, and the immediately-
+	// following CPU/VIC access - whatever it actually targets - wrongly gets bram_q's
+	// stale pre-write byte via b00_override. Mirror the SIMM_CAP/is_capped precedent
+	// below, which already excludes io_cycle/ext_cycle for exactly this reason ("gate
+	// on the SCPU CPU access, not io/ext DMA, so REU DMA is untouched") - that
+	// exclusion was never applied here. NOTE (2026-08-27): this closes a real hazard
+	// (matches VICE/real-SRAM read-after-write semantics) but HW-testing proved it is
+	// NOT the cause of the Wolf3D bank-$28 freeze (project_wolf3d_postreu_bank28_freeze_
+	// regression.md, 12th pass) - that freeze persists unchanged with this fix applied.
+	// Leading theory there is now a separate CPU/VIC cross-requester race on this same
+	// shared bram_q register, not yet fixed.
+	is_bank00_q <= is_bank00 & ~io_cycle & ~ext_cycle;
 	is_capped_q <= is_capped;
-	// step-2 ce-gated select (only consulted when BANK00_FASTFIRE=0).
-	if (sdram_eff_ce) b00_sel <= is_bank00 & ~sdram_eff_we;
+	// step-2 ce-gated select (only consulted when BANK00_FASTFIRE=0). Same io/ext
+	// exclusion applied here for consistency, even though FASTFIRE=1 is shipped and this
+	// path is currently dead — keeps the fallback mode correct if ever re-enabled.
+	if (sdram_eff_ce) b00_sel <= is_bank00 & ~sdram_eff_we & ~io_cycle & ~ext_cycle;
 end
 
 // Override the CPU/VIC/REU-C64 read byte for bank-$00 reads with the BRAM value.
