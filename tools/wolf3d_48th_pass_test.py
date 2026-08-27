@@ -76,11 +76,11 @@ def main():
     print('wait 150s (freezes ~77s after loader autorun per prior passes; wait well past that) ...')
     time.sleep(150)
 
-    print('sample UART for SA:/SB:/SC: fields ...')
-    txt = uart_sample(c, '50th_pass_uart', 6)
+    print('sample UART for SA:/SB:/SC:/SD:/SE: fields ...')
+    txt = uart_sample(c, '52nd_pass_uart', 6)
     print(txt[-2000:])
 
-    for tag in ('SA:', 'SB:', 'SC:'):
+    for tag in ('SA:', 'SB:', 'SC:', 'SD:', 'SE:'):
         lines = [L for L in txt.split('\n') if tag in L]
         print('\n=== %s lines found: %d ===' % (tag, len(lines)))
         for L in lines[:5]:

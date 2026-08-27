@@ -2,6 +2,10 @@
 
 | Built (UTC)        | Branch              | SHA        | MD5 (short) | Subject                                    | Dirty |
 |--------------------|---------------------|------------|-------------|--------------------------------------------|-------|
+| 20260827 222135 | milestone-b-cdc-rew | 902d949f6b | ded4a1b7    | test(wolf3d): VICE oracle peek at bank $00 | yes   |
+| 20260827 214007 | milestone-b-cdc-rew | 94aeef4b6e | d0cff601    | debug(wolf3d): SD: 4-entry write-history r | yes   |
+| 20260827 205937 | milestone-b-cdc-rew | 0c94e844e2 | e69dc373    | debug(wolf3d): SC: write-snoop on bank $00 | yes   |
+| 20260827 203504 | milestone-b-cdc-rew | 4e27ef8fb5 | 36d227a2    | debug(wolf3d): SB: P-register + next-2-PC  | yes   |
 | 20260827 200703 | milestone-b-cdc-rew | e0002c22b2 | 414b8199    | debug(wolf3d): VICE disasm of bank $80:$00 | yes   |
 | 20260827 192236 | milestone-b-cdc-rew | 76280d01a0 | ee87aa69    | debug(wolf3d): add WB:/WB2: raw-byte instr | yes   |
 | 20260827 182041 | milestone-b-cdc-rew | 8090d734e9 | 4a74d9ec    | test(scpu): add GHDL bench for dirty-D_IN  | yes   |
