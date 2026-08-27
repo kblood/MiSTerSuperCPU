@@ -1178,6 +1178,47 @@ always @(posedge clk64) begin
 	if (sdram_eff_ce) b00_sel <= is_bank00 & ~sdram_eff_we & ~io_cycle & ~ext_cycle;
 end
 
+// Diagnostic (Wolf3D bank-28 freeze, 13th pass, 2026-08-27): does a bank-$00
+// access from ONE requester class land inside the window where a DIFFERENT
+// class's bank-$00 access is still "in flight" (issued but not necessarily
+// consumed yet)? bram_q/is_bank00_q are SINGLE registers shared by every
+// requester that can touch bank $00. Four classes, mutually exclusive per
+// sdram_eff_ce pulse: IO/cart (io_cycle), REU-DMA-hijack (cpu_has_bus='1' AND
+// dma_cycle='1' — REU FETCH/STASH hijacks the CPU's OWN bus position for one
+// cycle, per fpga64_sid_iec.vhd dma_active, so it is NOT distinguishable from
+// a genuine CPU access by cpu_has_bus alone), genuine CPU (cpu_has_bus='1'
+// AND dma_cycle='0'), and VIC (cpu_has_bus='0', the only remaining case —
+// ext_cycle's own REU-image SDRAM port never touches bank $00, its address
+// always has bit24 set). Counts the OPPORTUNITY for the race only — does not
+// touch the actual read/data path.
+//
+// HW RESULT (2026-08-27): RC:0000 for the entire duration of a full Wolf3D
+// freeze repro (t=30s through t=240s, i.e. well before AND deep inside the
+// freeze) and RC:0000 across a full clean Lorenz-scpu pass. The
+// cross-requester bank-$00 race hypothesis is RULED OUT as the freeze
+// mechanism. See project_wolf3d_postreu_bank28_freeze_regression.md
+// (13th-pass section) for the next hypothesis.
+wire       is_bank00_ce = sdram_eff_ce & is_bank00;
+wire [1:0] req_class = io_cycle                  ? 2'd3   // IO/cart
+                      : (cpu_has_bus & dma_cycle) ? 2'd2   // REU-DMA hijack (masquerades as CPU)
+                      : cpu_has_bus                ? 2'd1  // genuine CPU
+                      :                              2'd0; // VIC
+reg        pend_valid;
+reg  [1:0] pend_class;
+reg  [3:0] pend_ctr;
+reg [15:0] vic_race_hits;   // name kept for the already-wired dbg_pool field; now a general cross-requester-class bank00 collision count
+always @(posedge clk64) begin
+	if (is_bank00_ce) begin
+		if (pend_valid & (req_class != pend_class)) vic_race_hits <= vic_race_hits + 16'd1;
+		pend_valid <= 1'b1;
+		pend_class <= req_class;
+		pend_ctr   <= 4'd6;
+	end else if (pend_ctr != 4'd0) begin
+		pend_ctr <= pend_ctr - 4'd1;
+		if (pend_ctr == 4'd1) pend_valid <= 1'b0;
+	end
+end
+
 // Override the CPU/VIC/REU-C64 read byte for bank-$00 reads with the BRAM value.
 // FASTFIRE: select on the continuous is_bank00_q (the fast read pulses no ce so b00_sel
 // would never assert for it). 4-apart: step-2 ce-gated b00_sel. BRAM is authoritative so
@@ -1693,6 +1734,10 @@ dbg_pool_t dbg_pool;
 // (drive holding DATA), it's a write-sequence / drive-side stall.
 assign dbg_pool.iec_lines = {3'b000, drive_iec_clk, drive_iec_data,
                              c64_iec_atn, c64_iec_clk, c64_iec_data};
+
+// 12th pass (2026-08-27): Wolf3D bank-28 freeze cross-requester race counter
+// (bank00_mem always-block, near sdram_eff_addr/is_bank00 above).
+assign dbg_pool.vic_race_hits = vic_race_hits;
 
 // more-turbo iter-4d (2026-05-30): read-only cpu_cache hit-rate observer.
 // Both bytes are clk32-domain registered counters from fpga64_sid_iec; the

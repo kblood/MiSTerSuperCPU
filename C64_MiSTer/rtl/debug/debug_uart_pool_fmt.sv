@@ -170,6 +170,7 @@ module debug_uart_pool_fmt
 	reg  [7:0] lat_wloop_w2930_val;
 	reg [23:0] lat_wloop_w292e_pc;
 	reg [23:0] lat_wloop_w2930_pc;
+	reg [15:0] lat_vic_race_hits;
 	reg [15:0] lat_cy;
 	reg [15:0] lat_jsr0, lat_jsr1, lat_jsr2, lat_jsr3;
 	reg [15:0] lat_jmp0, lat_jmp1, lat_jmp2, lat_jmp3;
@@ -304,7 +305,7 @@ module debug_uart_pool_fmt
 	// LINE_LEN=512 fits as a literal. Existing case items keep their
 	// 9'd literals unchanged; Verilog zero-extends them for the
 	// comparison, so no risk there.
-	localparam LINE_LEN = 10'd741;
+	localparam LINE_LEN = 10'd749;
 
 	reg [9:0] byte_idx;
 	reg       byte_pending;     // a byte has been latched but not sent
@@ -1262,7 +1263,19 @@ module debug_uart_pool_fmt
 			10'd737: line_byte = hex_nibble(lat_wloop_w2930_pc[11:8]);
 			10'd738: line_byte = hex_nibble(lat_wloop_w2930_pc[7:4]);
 			10'd739: line_byte = hex_nibble(lat_wloop_w2930_pc[3:0]);
-			10'd740: line_byte = 8'h0A;
+			// 13th pass (2026-08-27): cross-requester (VIC/CPU/REU-hijack/IO)
+			// bank-$00 race-opportunity counter. HW-tested RC:0000 throughout a
+			// full Wolf3D freeze repro — hypothesis ruled out. See
+			// dbg_pool.vic_race_hits / c64.sv / project_wolf3d_postreu_bank28_freeze_regression.md.
+			10'd740: line_byte = " ";
+			10'd741: line_byte = "R";
+			10'd742: line_byte = "C";
+			10'd743: line_byte = ":";
+			10'd744: line_byte = hex_nibble(lat_vic_race_hits[15:12]);
+			10'd745: line_byte = hex_nibble(lat_vic_race_hits[11:8]);
+			10'd746: line_byte = hex_nibble(lat_vic_race_hits[7:4]);
+			10'd747: line_byte = hex_nibble(lat_vic_race_hits[3:0]);
+			10'd748: line_byte = 8'h0A;
 
 			default: line_byte = 8'h20;
 		endcase
@@ -1378,6 +1391,7 @@ module debug_uart_pool_fmt
 				lat_wloop_w2930_val <= pool.wloop_w2930_val;
 				lat_wloop_w292e_pc <= pool.wloop_w292e_pc;
 				lat_wloop_w2930_pc <= pool.wloop_w2930_pc;
+				lat_vic_race_hits <= pool.vic_race_hits;
 				lat_cy    <= pool.cnt_wr02;
 				lat_jsr0  <= pool.jsr_pc_t0;
 				lat_jsr1  <= pool.jsr_pc_t1;

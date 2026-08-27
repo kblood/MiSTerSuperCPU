@@ -23,7 +23,7 @@ Usage:
   python tools/mister_debug.py status
 
 Environment variables:
-  MISTER_HOST  - MiSTer IP/hostname (default: 192.168.50.130)
+  MISTER_HOST  - MiSTer IP/hostname (default: 192.168.50.131)
   MISTER_USER  - SSH user (default: root)
   MISTER_DEST  - Core deployment path (default: /media/fat/_Test/C64.rbf)
 """
@@ -37,7 +37,7 @@ import socket
 from pathlib import Path
 
 # Configuration
-HOST = os.environ.get("MISTER_HOST", "192.168.50.130")
+HOST = os.environ.get("MISTER_HOST", "192.168.50.131")
 USER = os.environ.get("MISTER_USER", "root")
 PASS = os.environ.get("MISTER_PASS", "1")
 DEST = os.environ.get("MISTER_DEST", "/media/fat/_Test/C64.rbf")

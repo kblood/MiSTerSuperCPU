@@ -305,6 +305,17 @@ typedef struct packed {
   logic [23:0] wloop_w292e_pc;
   logic [23:0] wloop_w2930_pc;
 
+  // 2026-08-27 (Wolf3D bank-28 freeze, 13th pass): cross-requester bank-$00
+  // race diagnostic. Counts how many times a bank-$00 sdram_eff_ce pulse from
+  // one requester class (VIC / genuine-CPU / REU-hijack / IO) lands within a
+  // few clk64 of a still-pending pulse from a DIFFERENT class (i.e. before
+  // that access's consumer could plausibly have read bram_q yet). HW-tested
+  // during a full Wolf3D freeze repro (t=30s through t=240s): stayed 0000
+  // throughout, including deep inside the freeze — this hypothesis is RULED
+  // OUT as the freeze mechanism. See
+  // project_wolf3d_postreu_bank28_freeze_regression.md.
+  logic [15:0] vic_race_hits;
+
   // v228: I-flag diagnostics. scpu_iclr=1 if SCPU's I-flag was ever
   // observed at 0 (CLI / PLP cleared it). irq_vec_count = 16-bit count
   // of $FFFE/$FFFF reads (IRQ vector fetches). min_p = lowest dbg_p

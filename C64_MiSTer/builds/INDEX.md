@@ -2,6 +2,9 @@
 
 | Built (UTC)        | Branch              | SHA        | MD5 (short) | Subject                                    | Dirty |
 |--------------------|---------------------|------------|-------------|--------------------------------------------|-------|
+| 20260827 172247 | milestone-b-cdc-rew | 03a0da1899 | 4ac69286    | fix(tools): lorenz_run.py respects MISTER_ | yes   |
+| 20260827 165944 | milestone-b-cdc-rew | 03a0da1899 | 27b93572    | fix(tools): lorenz_run.py respects MISTER_ | yes   |
+| 20260827 143931 | milestone-b-cdc-rew | 5814d9022f | 11360e3a    | chore(builds): 45th-pass Wolf3D freeze bui | yes   |
 | 20260826 192459 | milestone-b-cdc-rew | 6cf0532687 | 0a445f55    | debug(wolf3d): 45th-pass PE/P9 PC capture  | yes   |
 | 20260826 185204 | milestone-b-cdc-rew | 30908e87c1 | 22200a6b    | debug(wolf3d): 44th-pass W3 write-bus snoo | yes   |
 | 20260826 181943 | milestone-b-cdc-rew | f09041044c | 79b4b26d    | debug(wolf3d): 43rd-pass RB2/D2 snoops con | yes   |
