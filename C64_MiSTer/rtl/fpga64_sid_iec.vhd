@@ -467,6 +467,14 @@ port(
 	dbg_s0800_pc_lo      : out std_logic_vector(7 downto 0);
 	dbg_s0800_pc_hi      : out std_logic_vector(7 downto 0);
 	dbg_s0800_pc_bk      : out std_logic_vector(7 downto 0);
+	dbg_s0800r_e0v       : out std_logic_vector(7 downto 0);
+	dbg_s0800r_e0p       : out std_logic_vector(7 downto 0);
+	dbg_s0800r_e1v       : out std_logic_vector(7 downto 0);
+	dbg_s0800r_e1p       : out std_logic_vector(7 downto 0);
+	dbg_s0800r_e2v       : out std_logic_vector(7 downto 0);
+	dbg_s0800r_e2p       : out std_logic_vector(7 downto 0);
+	dbg_s0800r_e3v       : out std_logic_vector(7 downto 0);
+	dbg_s0800r_e3p       : out std_logic_vector(7 downto 0);
 	-- v228: I-flag diagnostics. scpu_iclr=1 if SCPU's I-flag ever
 	-- observed at 0; irq_vec_count counts $FFFE/$FFFF reads (IRQ
 	-- vector fetches); min_p = lowest dbg_p_816 ever observed.
@@ -1452,6 +1460,13 @@ signal s80005c_pc2_r      : std_logic_vector(15 downto 0) := (others => '0');
 signal s0800_wr_cnt_r     : std_logic_vector(7 downto 0)  := (others => '0');
 signal s0800_wr_val_r     : std_logic_vector(7 downto 0)  := (others => '0');
 signal s0800_wr_pc_r      : std_logic_vector(23 downto 0) := (others => '0');
+-- 51st pass: the 50th pass's SC:08AF80006E (cnt=8) proved loop 1
+-- writes $0800 more than once, which is anomalous for a supposed
+-- single-pass monotonic loop (should hit literal X=0 exactly once).
+-- Ring buffer of the last 4 (val,pc_lo) write pairs, newest first,
+-- to see whether PC repeats (branch-target/BRA glitch resetting X)
+-- or drifts (multiple call sites / periodic re-entry).
+signal s0800_ring_r       : std_logic_vector(63 downto 0) := (others => '0');
 -- v228: I-flag diagnostics for SCPU.
 --  scpu_iclr_r = '1' once dbg_p_816(2) was ever observed = 0 with SCPU
 --                active. If stays '0', SCPU never reaches I=0 — IRQ off.
@@ -5339,6 +5354,12 @@ begin
 					end if;
 					s0800_wr_val_r <= std_logic_vector(cpuDo_pre);
 					s0800_wr_pc_r  <= cpu_pc_now;
+					-- 51st pass: shift newest (val,pc_lo) pair into bits(15:0),
+					-- pushing older pairs up; ring_r(63:48) is the oldest of
+					-- the last 4 writes once >=4 writes have occurred.
+					s0800_ring_r <= s0800_ring_r(47 downto 0)
+					                & cpu_pc_now(7 downto 0)
+					                & std_logic_vector(cpuDo_pre);
 				end if;
 				if cpuAddr_pre = x"DF01" then
 					wr_df01_pc_r  <= cpu_pc_now;
@@ -7250,6 +7271,14 @@ dbg_s0800_val        <= s0800_wr_val_r;
 dbg_s0800_pc_lo      <= s0800_wr_pc_r(7 downto 0);
 dbg_s0800_pc_hi      <= s0800_wr_pc_r(15 downto 8);
 dbg_s0800_pc_bk      <= s0800_wr_pc_r(23 downto 16);
+dbg_s0800r_e0v       <= s0800_ring_r(7 downto 0);
+dbg_s0800r_e0p       <= s0800_ring_r(15 downto 8);
+dbg_s0800r_e1v       <= s0800_ring_r(23 downto 16);
+dbg_s0800r_e1p       <= s0800_ring_r(31 downto 24);
+dbg_s0800r_e2v       <= s0800_ring_r(39 downto 32);
+dbg_s0800r_e2p       <= s0800_ring_r(47 downto 40);
+dbg_s0800r_e3v       <= s0800_ring_r(55 downto 48);
+dbg_s0800r_e3p       <= s0800_ring_r(63 downto 56);
 dbg_scpu_iclr        <= scpu_iclr_r;
 dbg_irq_vec_count    <= std_logic_vector(irq_vec_count_r);
 dbg_min_p            <= min_p_r;

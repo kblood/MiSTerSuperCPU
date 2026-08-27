@@ -225,6 +225,14 @@ module debug_uart_pool_fmt
 	reg  [7:0] lat_s0800_pc_lo;
 	reg  [7:0] lat_s0800_pc_hi;
 	reg  [7:0] lat_s0800_pc_bk;
+	reg  [7:0] lat_s0800r_e0v;
+	reg  [7:0] lat_s0800r_e0p;
+	reg  [7:0] lat_s0800r_e1v;
+	reg  [7:0] lat_s0800r_e1p;
+	reg  [7:0] lat_s0800r_e2v;
+	reg  [7:0] lat_s0800r_e2p;
+	reg  [7:0] lat_s0800r_e3v;
+	reg  [7:0] lat_s0800r_e3p;
 	reg [15:0] lat_vic_race_hits;
 	reg [15:0] lat_cy;
 	reg [15:0] lat_jsr0, lat_jsr1, lat_jsr2, lat_jsr3;
@@ -360,7 +368,7 @@ module debug_uart_pool_fmt
 	// LINE_LEN=512 fits as a literal. Existing case items keep their
 	// 9'd literals unchanged; Verilog zero-extends them for the
 	// comparison, so no risk there.
-	localparam LINE_LEN = 10'd884;
+	localparam LINE_LEN = 10'd904;
 
 	reg [9:0] byte_idx;
 	reg       byte_pending;     // a byte has been latched but not sent
@@ -1483,7 +1491,27 @@ module debug_uart_pool_fmt
 			10'd880: line_byte = hex_nibble(lat_s0800_pc_hi[3:0]);
 			10'd881: line_byte = hex_nibble(lat_s0800_pc_lo[7:4]);
 			10'd882: line_byte = hex_nibble(lat_s0800_pc_lo[3:0]);
-			10'd883: line_byte = 8'h0A;
+			10'd883: line_byte = " ";
+			10'd884: line_byte = "S";
+			10'd885: line_byte = "D";
+			10'd886: line_byte = ":";
+			10'd887: line_byte = hex_nibble(lat_s0800r_e0v[7:4]);
+			10'd888: line_byte = hex_nibble(lat_s0800r_e0v[3:0]);
+			10'd889: line_byte = hex_nibble(lat_s0800r_e0p[7:4]);
+			10'd890: line_byte = hex_nibble(lat_s0800r_e0p[3:0]);
+			10'd891: line_byte = hex_nibble(lat_s0800r_e1v[7:4]);
+			10'd892: line_byte = hex_nibble(lat_s0800r_e1v[3:0]);
+			10'd893: line_byte = hex_nibble(lat_s0800r_e1p[7:4]);
+			10'd894: line_byte = hex_nibble(lat_s0800r_e1p[3:0]);
+			10'd895: line_byte = hex_nibble(lat_s0800r_e2v[7:4]);
+			10'd896: line_byte = hex_nibble(lat_s0800r_e2v[3:0]);
+			10'd897: line_byte = hex_nibble(lat_s0800r_e2p[7:4]);
+			10'd898: line_byte = hex_nibble(lat_s0800r_e2p[3:0]);
+			10'd899: line_byte = hex_nibble(lat_s0800r_e3v[7:4]);
+			10'd900: line_byte = hex_nibble(lat_s0800r_e3v[3:0]);
+			10'd901: line_byte = hex_nibble(lat_s0800r_e3p[7:4]);
+			10'd902: line_byte = hex_nibble(lat_s0800r_e3p[3:0]);
+			10'd903: line_byte = 8'h0A;
 
 			default: line_byte = 8'h20;
 		endcase
@@ -1654,6 +1682,14 @@ module debug_uart_pool_fmt
 				lat_s0800_pc_lo <= pool.s0800_pc_lo;
 				lat_s0800_pc_hi <= pool.s0800_pc_hi;
 				lat_s0800_pc_bk <= pool.s0800_pc_bk;
+				lat_s0800r_e0v  <= pool.s0800r_e0v;
+				lat_s0800r_e0p  <= pool.s0800r_e0p;
+				lat_s0800r_e1v  <= pool.s0800r_e1v;
+				lat_s0800r_e1p  <= pool.s0800r_e1p;
+				lat_s0800r_e2v  <= pool.s0800r_e2v;
+				lat_s0800r_e2p  <= pool.s0800r_e2p;
+				lat_s0800r_e3v  <= pool.s0800r_e3v;
+				lat_s0800r_e3p  <= pool.s0800r_e3p;
 				lat_vic_race_hits <= pool.vic_race_hits;
 				lat_cy    <= pool.cnt_wr02;
 				lat_jsr0  <= pool.jsr_pc_t0;

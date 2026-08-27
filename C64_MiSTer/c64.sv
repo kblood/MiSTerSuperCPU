@@ -1525,6 +1525,14 @@ wire  [7:0] scpu_dbg_s0800_val;
 wire  [7:0] scpu_dbg_s0800_pc_lo;
 wire  [7:0] scpu_dbg_s0800_pc_hi;
 wire  [7:0] scpu_dbg_s0800_pc_bk;
+wire  [7:0] scpu_dbg_s0800r_e0v;
+wire  [7:0] scpu_dbg_s0800r_e0p;
+wire  [7:0] scpu_dbg_s0800r_e1v;
+wire  [7:0] scpu_dbg_s0800r_e1p;
+wire  [7:0] scpu_dbg_s0800r_e2v;
+wire  [7:0] scpu_dbg_s0800r_e2p;
+wire  [7:0] scpu_dbg_s0800r_e3v;
+wire  [7:0] scpu_dbg_s0800r_e3p;
 wire        scpu_dbg_scpu_iclr;
 wire [15:0] scpu_dbg_irq_vec_count;
 wire  [7:0] scpu_dbg_min_p;
@@ -2007,6 +2015,14 @@ cap_vic_wr u_cap_vic_wr (
 	.in_s0800_pc_lo (scpu_dbg_s0800_pc_lo),
 	.in_s0800_pc_hi (scpu_dbg_s0800_pc_hi),
 	.in_s0800_pc_bk (scpu_dbg_s0800_pc_bk),
+	.in_s0800r_e0v  (scpu_dbg_s0800r_e0v),
+	.in_s0800r_e0p  (scpu_dbg_s0800r_e0p),
+	.in_s0800r_e1v  (scpu_dbg_s0800r_e1v),
+	.in_s0800r_e1p  (scpu_dbg_s0800r_e1p),
+	.in_s0800r_e2v  (scpu_dbg_s0800r_e2v),
+	.in_s0800r_e2p  (scpu_dbg_s0800r_e2p),
+	.in_s0800r_e3v  (scpu_dbg_s0800r_e3v),
+	.in_s0800r_e3p  (scpu_dbg_s0800r_e3p),
 	.o_d018        (dbg_pool.vic_d018),
 	.o_d016        (dbg_pool.vic_d016),
 	.o_dd00        (dbg_pool.vic_dd00),
@@ -2186,7 +2202,15 @@ cap_vic_wr u_cap_vic_wr (
 	.o_s0800_val   (dbg_pool.s0800_val),
 	.o_s0800_pc_lo (dbg_pool.s0800_pc_lo),
 	.o_s0800_pc_hi (dbg_pool.s0800_pc_hi),
-	.o_s0800_pc_bk (dbg_pool.s0800_pc_bk)
+	.o_s0800_pc_bk (dbg_pool.s0800_pc_bk),
+	.o_s0800r_e0v  (dbg_pool.s0800r_e0v),
+	.o_s0800r_e0p  (dbg_pool.s0800r_e0p),
+	.o_s0800r_e1v  (dbg_pool.s0800r_e1v),
+	.o_s0800r_e1p  (dbg_pool.s0800r_e1p),
+	.o_s0800r_e2v  (dbg_pool.s0800r_e2v),
+	.o_s0800r_e2p  (dbg_pool.s0800r_e2p),
+	.o_s0800r_e3v  (dbg_pool.s0800r_e3v),
+	.o_s0800r_e3p  (dbg_pool.s0800r_e3p)
 );
 `else
 assign dbg_pool.vic_d018         = '0;
@@ -2369,6 +2393,14 @@ assign dbg_pool.s0800_val   = '0;
 assign dbg_pool.s0800_pc_lo = '0;
 assign dbg_pool.s0800_pc_hi = '0;
 assign dbg_pool.s0800_pc_bk = '0;
+assign dbg_pool.s0800r_e0v   = '0;
+assign dbg_pool.s0800r_e0p   = '0;
+assign dbg_pool.s0800r_e1v   = '0;
+assign dbg_pool.s0800r_e1p   = '0;
+assign dbg_pool.s0800r_e2v   = '0;
+assign dbg_pool.s0800r_e2p   = '0;
+assign dbg_pool.s0800r_e3v   = '0;
+assign dbg_pool.s0800r_e3p   = '0;
 `endif
 
 `ifdef DBG_CAP_CPU_STATE
@@ -3005,6 +3037,14 @@ fpga64_sid_iec #(.SCPU_MCP_ACTIVE(MILESTONE_B ? 1'b1 : 1'b0)) fpga64
 	.dbg_s0800_pc_lo      (scpu_dbg_s0800_pc_lo),
 	.dbg_s0800_pc_hi      (scpu_dbg_s0800_pc_hi),
 	.dbg_s0800_pc_bk      (scpu_dbg_s0800_pc_bk),
+	.dbg_s0800r_e0v       (scpu_dbg_s0800r_e0v),
+	.dbg_s0800r_e0p       (scpu_dbg_s0800r_e0p),
+	.dbg_s0800r_e1v       (scpu_dbg_s0800r_e1v),
+	.dbg_s0800r_e1p       (scpu_dbg_s0800r_e1p),
+	.dbg_s0800r_e2v       (scpu_dbg_s0800r_e2v),
+	.dbg_s0800r_e2p       (scpu_dbg_s0800r_e2p),
+	.dbg_s0800r_e3v       (scpu_dbg_s0800r_e3v),
+	.dbg_s0800r_e3p       (scpu_dbg_s0800r_e3p),
 	.dbg_scpu_iclr        (scpu_dbg_scpu_iclr),
 	.dbg_irq_vec_count    (scpu_dbg_irq_vec_count),
 	.dbg_min_p            (scpu_dbg_min_p),

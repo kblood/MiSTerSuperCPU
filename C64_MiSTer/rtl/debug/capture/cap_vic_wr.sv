@@ -190,6 +190,14 @@ module cap_vic_wr (
 	input  logic  [7:0] in_s0800_pc_lo,
 	input  logic  [7:0] in_s0800_pc_hi,
 	input  logic  [7:0] in_s0800_pc_bk,
+	input  logic  [7:0] in_s0800r_e0v,
+	input  logic  [7:0] in_s0800r_e0p,
+	input  logic  [7:0] in_s0800r_e1v,
+	input  logic  [7:0] in_s0800r_e1p,
+	input  logic  [7:0] in_s0800r_e2v,
+	input  logic  [7:0] in_s0800r_e2p,
+	input  logic  [7:0] in_s0800r_e3v,
+	input  logic  [7:0] in_s0800r_e3p,
 
 	output logic  [7:0] o_d018,
 	output logic  [7:0] o_d016,
@@ -371,7 +379,15 @@ module cap_vic_wr (
 	output logic  [7:0] o_s0800_val,
 	output logic  [7:0] o_s0800_pc_lo,
 	output logic  [7:0] o_s0800_pc_hi,
-	output logic  [7:0] o_s0800_pc_bk
+	output logic  [7:0] o_s0800_pc_bk,
+	output logic  [7:0] o_s0800r_e0v,
+	output logic  [7:0] o_s0800r_e0p,
+	output logic  [7:0] o_s0800r_e1v,
+	output logic  [7:0] o_s0800r_e1p,
+	output logic  [7:0] o_s0800r_e2v,
+	output logic  [7:0] o_s0800r_e2p,
+	output logic  [7:0] o_s0800r_e3v,
+	output logic  [7:0] o_s0800r_e3p
 );
 
 	assign o_d018        = in_d018;
@@ -555,5 +571,13 @@ module cap_vic_wr (
 	assign o_s0800_pc_lo = in_s0800_pc_lo;
 	assign o_s0800_pc_hi = in_s0800_pc_hi;
 	assign o_s0800_pc_bk = in_s0800_pc_bk;
+	assign o_s0800r_e0v  = in_s0800r_e0v;
+	assign o_s0800r_e0p  = in_s0800r_e0p;
+	assign o_s0800r_e1v  = in_s0800r_e1v;
+	assign o_s0800r_e1p  = in_s0800r_e1p;
+	assign o_s0800r_e2v  = in_s0800r_e2v;
+	assign o_s0800r_e2p  = in_s0800r_e2p;
+	assign o_s0800r_e3v  = in_s0800r_e3v;
+	assign o_s0800r_e3p  = in_s0800r_e3p;
 
 endmodule
