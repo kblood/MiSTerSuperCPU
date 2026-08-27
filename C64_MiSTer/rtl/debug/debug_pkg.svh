@@ -375,6 +375,11 @@ typedef struct packed {
   logic  [7:0] s0800r_e2p;
   logic  [7:0] s0800r_e3v;
   logic  [7:0] s0800r_e3p;
+  logic  [7:0] s28da_cnt;
+  logic  [7:0] s28da_val;
+  logic  [7:0] s28da_pc_lo;
+  logic  [7:0] s28da_pc_hi;
+  logic  [7:0] s28da_pc_bk;
 
   // 2026-08-27 (Wolf3D bank-28 freeze, 13th pass): cross-requester bank-$00
   // race diagnostic. Counts how many times a bank-$00 sdram_eff_ce pulse from

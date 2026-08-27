@@ -475,6 +475,11 @@ port(
 	dbg_s0800r_e2p       : out std_logic_vector(7 downto 0);
 	dbg_s0800r_e3v       : out std_logic_vector(7 downto 0);
 	dbg_s0800r_e3p       : out std_logic_vector(7 downto 0);
+	dbg_s28da_cnt        : out std_logic_vector(7 downto 0);
+	dbg_s28da_val        : out std_logic_vector(7 downto 0);
+	dbg_s28da_pc_lo      : out std_logic_vector(7 downto 0);
+	dbg_s28da_pc_hi      : out std_logic_vector(7 downto 0);
+	dbg_s28da_pc_bk      : out std_logic_vector(7 downto 0);
 	-- v228: I-flag diagnostics. scpu_iclr=1 if SCPU's I-flag ever
 	-- observed at 0; irq_vec_count counts $FFFE/$FFFF reads (IRQ
 	-- vector fetches); min_p = lowest dbg_p_816 ever observed.
@@ -1467,6 +1472,14 @@ signal s0800_wr_pc_r      : std_logic_vector(23 downto 0) := (others => '0');
 -- to see whether PC repeats (branch-target/BRA glitch resetting X)
 -- or drifts (multiple call sites / periodic re-entry).
 signal s0800_ring_r       : std_logic_vector(63 downto 0) := (others => '0');
+-- 52nd pass: $0800 turned out to be a shared/ambiguous staging address
+-- (24th-pass SD: showed 4 different writer PCs). Snoop loop 1's FAR END
+-- instead ($00:$0800 + 0x20DA = $00:28DA, the last byte the loop writes
+-- if it runs its full X in [0,0x20DB) range) for an unambiguous signal
+-- on whether loop 1 actually completes.
+signal s28da_wr_cnt_r     : std_logic_vector(7 downto 0)  := (others => '0');
+signal s28da_wr_val_r     : std_logic_vector(7 downto 0)  := (others => '0');
+signal s28da_wr_pc_r      : std_logic_vector(23 downto 0) := (others => '0');
 -- v228: I-flag diagnostics for SCPU.
 --  scpu_iclr_r = '1' once dbg_p_816(2) was ever observed = 0 with SCPU
 --                active. If stays '0', SCPU never reaches I=0 — IRQ off.
@@ -5361,6 +5374,14 @@ begin
 					                & cpu_pc_now(7 downto 0)
 					                & std_logic_vector(cpuDo_pre);
 				end if;
+				if cpuAddr_pre = x"28DA"
+				   and (supercpu_en = '0' or addr_hi_816 = x"00") then
+					if s28da_wr_cnt_r /= x"FF" then
+						s28da_wr_cnt_r <= std_logic_vector(unsigned(s28da_wr_cnt_r) + 1);
+					end if;
+					s28da_wr_val_r <= std_logic_vector(cpuDo_pre);
+					s28da_wr_pc_r  <= cpu_pc_now;
+				end if;
 				if cpuAddr_pre = x"DF01" then
 					wr_df01_pc_r  <= cpu_pc_now;
 					wr_df01_val_r <= std_logic_vector(cpuDo_pre);
@@ -7279,6 +7300,11 @@ dbg_s0800r_e2v       <= s0800_ring_r(39 downto 32);
 dbg_s0800r_e2p       <= s0800_ring_r(47 downto 40);
 dbg_s0800r_e3v       <= s0800_ring_r(55 downto 48);
 dbg_s0800r_e3p       <= s0800_ring_r(63 downto 56);
+dbg_s28da_cnt        <= s28da_wr_cnt_r;
+dbg_s28da_val        <= s28da_wr_val_r;
+dbg_s28da_pc_lo      <= s28da_wr_pc_r(7 downto 0);
+dbg_s28da_pc_hi      <= s28da_wr_pc_r(15 downto 8);
+dbg_s28da_pc_bk      <= s28da_wr_pc_r(23 downto 16);
 dbg_scpu_iclr        <= scpu_iclr_r;
 dbg_irq_vec_count    <= std_logic_vector(irq_vec_count_r);
 dbg_min_p            <= min_p_r;

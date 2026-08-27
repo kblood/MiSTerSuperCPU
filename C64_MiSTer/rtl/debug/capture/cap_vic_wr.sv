@@ -198,6 +198,11 @@ module cap_vic_wr (
 	input  logic  [7:0] in_s0800r_e2p,
 	input  logic  [7:0] in_s0800r_e3v,
 	input  logic  [7:0] in_s0800r_e3p,
+	input  logic  [7:0] in_s28da_cnt,
+	input  logic  [7:0] in_s28da_val,
+	input  logic  [7:0] in_s28da_pc_lo,
+	input  logic  [7:0] in_s28da_pc_hi,
+	input  logic  [7:0] in_s28da_pc_bk,
 
 	output logic  [7:0] o_d018,
 	output logic  [7:0] o_d016,
@@ -387,7 +392,12 @@ module cap_vic_wr (
 	output logic  [7:0] o_s0800r_e2v,
 	output logic  [7:0] o_s0800r_e2p,
 	output logic  [7:0] o_s0800r_e3v,
-	output logic  [7:0] o_s0800r_e3p
+	output logic  [7:0] o_s0800r_e3p,
+	output logic  [7:0] o_s28da_cnt,
+	output logic  [7:0] o_s28da_val,
+	output logic  [7:0] o_s28da_pc_lo,
+	output logic  [7:0] o_s28da_pc_hi,
+	output logic  [7:0] o_s28da_pc_bk
 );
 
 	assign o_d018        = in_d018;
@@ -579,5 +589,10 @@ module cap_vic_wr (
 	assign o_s0800r_e2p  = in_s0800r_e2p;
 	assign o_s0800r_e3v  = in_s0800r_e3v;
 	assign o_s0800r_e3p  = in_s0800r_e3p;
+	assign o_s28da_cnt   = in_s28da_cnt;
+	assign o_s28da_val   = in_s28da_val;
+	assign o_s28da_pc_lo = in_s28da_pc_lo;
+	assign o_s28da_pc_hi = in_s28da_pc_hi;
+	assign o_s28da_pc_bk = in_s28da_pc_bk;
 
 endmodule
