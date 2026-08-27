@@ -480,6 +480,11 @@ port(
 	dbg_s28da_pc_lo      : out std_logic_vector(7 downto 0);
 	dbg_s28da_pc_hi      : out std_logic_vector(7 downto 0);
 	dbg_s28da_pc_bk      : out std_logic_vector(7 downto 0);
+	dbg_s390f_cnt        : out std_logic_vector(7 downto 0);
+	dbg_s390f_val        : out std_logic_vector(7 downto 0);
+	dbg_s390f_pc_lo      : out std_logic_vector(7 downto 0);
+	dbg_s390f_pc_hi      : out std_logic_vector(7 downto 0);
+	dbg_s390f_pc_bk      : out std_logic_vector(7 downto 0);
 	-- v228: I-flag diagnostics. scpu_iclr=1 if SCPU's I-flag ever
 	-- observed at 0; irq_vec_count counts $FFFE/$FFFF reads (IRQ
 	-- vector fetches); min_p = lowest dbg_p_816 ever observed.
@@ -1480,6 +1485,12 @@ signal s0800_ring_r       : std_logic_vector(63 downto 0) := (others => '0');
 signal s28da_wr_cnt_r     : std_logic_vector(7 downto 0)  := (others => '0');
 signal s28da_wr_val_r     : std_logic_vector(7 downto 0)  := (others => '0');
 signal s28da_wr_pc_r      : std_logic_vector(23 downto 0) := (others => '0');
+-- 25th pass (RTL 53rd): same write-snoop pattern, loop 2's far end
+-- ($00:390F, loop 2 = `$80:2518+X -> $00:2900+X`, whose destination
+-- range contains the original symptom bytes $292E/$2930).
+signal s390f_wr_cnt_r     : std_logic_vector(7 downto 0)  := (others => '0');
+signal s390f_wr_val_r     : std_logic_vector(7 downto 0)  := (others => '0');
+signal s390f_wr_pc_r      : std_logic_vector(23 downto 0) := (others => '0');
 -- v228: I-flag diagnostics for SCPU.
 --  scpu_iclr_r = '1' once dbg_p_816(2) was ever observed = 0 with SCPU
 --                active. If stays '0', SCPU never reaches I=0 — IRQ off.
@@ -5382,6 +5393,18 @@ begin
 					s28da_wr_val_r <= std_logic_vector(cpuDo_pre);
 					s28da_wr_pc_r  <= cpu_pc_now;
 				end if;
+				-- 25th pass (RTL 53rd): loop 1 confirmed complete via s28da
+				-- above -- shift snoop to loop 2's far end. Loop 2 is
+				-- `$80:2518+X -> $00:2900+X` for X in [0,0x1010); last byte
+				-- dest = $00:2900+0x100F = $00:390F.
+				if cpuAddr_pre = x"390F"
+				   and (supercpu_en = '0' or addr_hi_816 = x"00") then
+					if s390f_wr_cnt_r /= x"FF" then
+						s390f_wr_cnt_r <= std_logic_vector(unsigned(s390f_wr_cnt_r) + 1);
+					end if;
+					s390f_wr_val_r <= std_logic_vector(cpuDo_pre);
+					s390f_wr_pc_r  <= cpu_pc_now;
+				end if;
 				if cpuAddr_pre = x"DF01" then
 					wr_df01_pc_r  <= cpu_pc_now;
 					wr_df01_val_r <= std_logic_vector(cpuDo_pre);
@@ -7305,6 +7328,11 @@ dbg_s28da_val        <= s28da_wr_val_r;
 dbg_s28da_pc_lo      <= s28da_wr_pc_r(7 downto 0);
 dbg_s28da_pc_hi      <= s28da_wr_pc_r(15 downto 8);
 dbg_s28da_pc_bk      <= s28da_wr_pc_r(23 downto 16);
+dbg_s390f_cnt        <= s390f_wr_cnt_r;
+dbg_s390f_val        <= s390f_wr_val_r;
+dbg_s390f_pc_lo      <= s390f_wr_pc_r(7 downto 0);
+dbg_s390f_pc_hi      <= s390f_wr_pc_r(15 downto 8);
+dbg_s390f_pc_bk      <= s390f_wr_pc_r(23 downto 16);
 dbg_scpu_iclr        <= scpu_iclr_r;
 dbg_irq_vec_count    <= std_logic_vector(irq_vec_count_r);
 dbg_min_p            <= min_p_r;

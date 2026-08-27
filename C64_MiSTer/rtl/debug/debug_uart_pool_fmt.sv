@@ -238,6 +238,11 @@ module debug_uart_pool_fmt
 	reg  [7:0] lat_s28da_pc_lo;
 	reg  [7:0] lat_s28da_pc_hi;
 	reg  [7:0] lat_s28da_pc_bk;
+	reg  [7:0] lat_s390f_cnt;
+	reg  [7:0] lat_s390f_val;
+	reg  [7:0] lat_s390f_pc_lo;
+	reg  [7:0] lat_s390f_pc_hi;
+	reg  [7:0] lat_s390f_pc_bk;
 	reg [15:0] lat_vic_race_hits;
 	reg [15:0] lat_cy;
 	reg [15:0] lat_jsr0, lat_jsr1, lat_jsr2, lat_jsr3;
@@ -373,7 +378,7 @@ module debug_uart_pool_fmt
 	// LINE_LEN=512 fits as a literal. Existing case items keep their
 	// 9'd literals unchanged; Verilog zero-extends them for the
 	// comparison, so no risk there.
-	localparam LINE_LEN = 10'd918;
+	localparam LINE_LEN = 10'd932;
 
 	reg [9:0] byte_idx;
 	reg       byte_pending;     // a byte has been latched but not sent
@@ -1530,7 +1535,23 @@ module debug_uart_pool_fmt
 			10'd914: line_byte = hex_nibble(lat_s28da_pc_hi[3:0]);
 			10'd915: line_byte = hex_nibble(lat_s28da_pc_lo[7:4]);
 			10'd916: line_byte = hex_nibble(lat_s28da_pc_lo[3:0]);
-			10'd917: line_byte = 8'h0A;
+			// 25th pass (RTL 53rd): SF: loop 2's far-end write-snoop
+			// ($00:390F), same layout as SE:.
+			10'd917: line_byte = " ";
+			10'd918: line_byte = "S";
+			10'd919: line_byte = "F";
+			10'd920: line_byte = ":";
+			10'd921: line_byte = hex_nibble(lat_s390f_cnt[7:4]);
+			10'd922: line_byte = hex_nibble(lat_s390f_cnt[3:0]);
+			10'd923: line_byte = hex_nibble(lat_s390f_val[7:4]);
+			10'd924: line_byte = hex_nibble(lat_s390f_val[3:0]);
+			10'd925: line_byte = hex_nibble(lat_s390f_pc_bk[7:4]);
+			10'd926: line_byte = hex_nibble(lat_s390f_pc_bk[3:0]);
+			10'd927: line_byte = hex_nibble(lat_s390f_pc_hi[7:4]);
+			10'd928: line_byte = hex_nibble(lat_s390f_pc_hi[3:0]);
+			10'd929: line_byte = hex_nibble(lat_s390f_pc_lo[7:4]);
+			10'd930: line_byte = hex_nibble(lat_s390f_pc_lo[3:0]);
+			10'd931: line_byte = 8'h0A;
 
 			default: line_byte = 8'h20;
 		endcase
@@ -1714,6 +1735,11 @@ module debug_uart_pool_fmt
 				lat_s28da_pc_lo <= pool.s28da_pc_lo;
 				lat_s28da_pc_hi <= pool.s28da_pc_hi;
 				lat_s28da_pc_bk <= pool.s28da_pc_bk;
+				lat_s390f_cnt   <= pool.s390f_cnt;
+				lat_s390f_val   <= pool.s390f_val;
+				lat_s390f_pc_lo <= pool.s390f_pc_lo;
+				lat_s390f_pc_hi <= pool.s390f_pc_hi;
+				lat_s390f_pc_bk <= pool.s390f_pc_bk;
 				lat_vic_race_hits <= pool.vic_race_hits;
 				lat_cy    <= pool.cnt_wr02;
 				lat_jsr0  <= pool.jsr_pc_t0;
