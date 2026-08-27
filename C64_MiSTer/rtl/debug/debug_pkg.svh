@@ -353,6 +353,9 @@ typedef struct packed {
   logic  [7:0] s89_addrL_hi;
   logic  [7:0] s89_valL;
 
+  // 48th pass: opcode-fetch visit counter for bank $80 PC $005C.
+  logic  [7:0] s80005c_cnt;
+
   // 2026-08-27 (Wolf3D bank-28 freeze, 13th pass): cross-requester bank-$00
   // race diagnostic. Counts how many times a bank-$00 sdram_eff_ce pulse from
   // one requester class (VIC / genuine-CPU / REU-hijack / IO) lands within a

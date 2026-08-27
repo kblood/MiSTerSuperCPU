@@ -456,6 +456,7 @@ port(
 	dbg_s89_addrL_lo     : out std_logic_vector(7 downto 0);
 	dbg_s89_addrL_hi     : out std_logic_vector(7 downto 0);
 	dbg_s89_valL         : out std_logic_vector(7 downto 0);
+	dbg_s80005c_cnt      : out std_logic_vector(7 downto 0);
 	-- v228: I-flag diagnostics. scpu_iclr=1 if SCPU's I-flag ever
 	-- observed at 0; irq_vec_count counts $FFFE/$FFFF reads (IRQ
 	-- vector fetches); min_p = lowest dbg_p_816 ever observed.
@@ -1424,6 +1425,10 @@ signal s89tbl_wr_val0_r   : std_logic_vector(7 downto 0)  := (others => '0');
 signal s89tbl_wr_pc0_r    : std_logic_vector(23 downto 0) := (others => '0');
 signal s89tbl_wr_addrL_r  : std_logic_vector(15 downto 0) := (others => '0');
 signal s89tbl_wr_valL_r   : std_logic_vector(7 downto 0)  := (others => '0');
+-- 48th pass: does the CPU ever opcode-fetch at bank $80 PC $005C, the
+-- JML target right after the bank-$20 clear loop (19th-pass finding)?
+-- Saturating visit counter, 0 = never reached in the captured run.
+signal s80005c_cnt_r      : std_logic_vector(7 downto 0)  := (others => '0');
 -- v228: I-flag diagnostics for SCPU.
 --  scpu_iclr_r = '1' once dbg_p_816(2) was ever observed = 0 with SCPU
 --                active. If stays '0', SCPU never reaches I=0 — IRQ off.
@@ -5678,6 +5683,24 @@ begin
 				last_07b9_read_r <= std_logic_vector(cpu816_di_to_cpu);
 			end if;
 
+			-- 48th pass: does the CPU ever opcode-fetch at bank $80 PC
+			-- $005C -- the JML target immediately after the bank-$20
+			-- clear loop that the 47th-pass S9: snoop + 19th-pass VICE
+			-- disassembly identified as exiting into? If the real
+			-- table-populate step lives there (or is reached via this
+			-- entry point), cnt=0 means MiSTer's CPU never executes it
+			-- at all (control-flow divergence upstream of the JML, or
+			-- the JML itself never fires); cnt>0 means it's reached and
+			-- the search for the missing populate write moves deeper
+			-- into bank $80. See
+			-- project_wolf3d_postreu_bank28_freeze_regression.md
+			-- 19th/20th-pass updates.
+			if opcode_fetch_pulse = '1' and cpu_pc_now = x"80005C" then
+				if s80005c_cnt_r /= x"FF" then
+					s80005c_cnt_r <= std_logic_vector(unsigned(s80005c_cnt_r) + 1);
+				end if;
+			end if;
+
 			-- 20th pass: latch trig_seen_r the first time an OPCODE FETCH
 			-- (not a data read) lands outside loader.prg's own
 			-- $0700-$07DB code footprint, once armed. 29th pass: renamed
@@ -7150,6 +7173,7 @@ dbg_s89_pc0_bk       <= s89tbl_wr_pc0_r(23 downto 16);
 dbg_s89_addrL_lo     <= s89tbl_wr_addrL_r(7 downto 0);
 dbg_s89_addrL_hi     <= s89tbl_wr_addrL_r(15 downto 8);
 dbg_s89_valL         <= s89tbl_wr_valL_r;
+dbg_s80005c_cnt      <= s80005c_cnt_r;
 dbg_scpu_iclr        <= scpu_iclr_r;
 dbg_irq_vec_count    <= std_logic_vector(irq_vec_count_r);
 dbg_min_p            <= min_p_r;

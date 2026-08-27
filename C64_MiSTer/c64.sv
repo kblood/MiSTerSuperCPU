@@ -1514,6 +1514,7 @@ wire  [7:0] scpu_dbg_s89_pc0_bk;
 wire  [7:0] scpu_dbg_s89_addrL_lo;
 wire  [7:0] scpu_dbg_s89_addrL_hi;
 wire  [7:0] scpu_dbg_s89_valL;
+wire  [7:0] scpu_dbg_s80005c_cnt;
 wire        scpu_dbg_scpu_iclr;
 wire [15:0] scpu_dbg_irq_vec_count;
 wire  [7:0] scpu_dbg_min_p;
@@ -1985,6 +1986,7 @@ cap_vic_wr u_cap_vic_wr (
 	.in_s89_addrL_lo (scpu_dbg_s89_addrL_lo),
 	.in_s89_addrL_hi (scpu_dbg_s89_addrL_hi),
 	.in_s89_valL     (scpu_dbg_s89_valL),
+	.in_s80005c_cnt  (scpu_dbg_s80005c_cnt),
 	.o_d018        (dbg_pool.vic_d018),
 	.o_d016        (dbg_pool.vic_d016),
 	.o_dd00        (dbg_pool.vic_dd00),
@@ -2153,7 +2155,8 @@ cap_vic_wr u_cap_vic_wr (
 	.o_s89_pc0_bk   (dbg_pool.s89_pc0_bk),
 	.o_s89_addrL_lo (dbg_pool.s89_addrL_lo),
 	.o_s89_addrL_hi (dbg_pool.s89_addrL_hi),
-	.o_s89_valL     (dbg_pool.s89_valL)
+	.o_s89_valL     (dbg_pool.s89_valL),
+	.o_s80005c_cnt  (dbg_pool.s80005c_cnt)
 );
 `else
 assign dbg_pool.vic_d018         = '0;
@@ -2325,6 +2328,7 @@ assign dbg_pool.s89_pc0_bk       = '0;
 assign dbg_pool.s89_addrL_lo     = '0;
 assign dbg_pool.s89_addrL_hi     = '0;
 assign dbg_pool.s89_valL         = '0;
+assign dbg_pool.s80005c_cnt      = '0;
 `endif
 
 `ifdef DBG_CAP_CPU_STATE
@@ -2950,6 +2954,7 @@ fpga64_sid_iec #(.SCPU_MCP_ACTIVE(MILESTONE_B ? 1'b1 : 1'b0)) fpga64
 	.dbg_s89_addrL_lo     (scpu_dbg_s89_addrL_lo),
 	.dbg_s89_addrL_hi     (scpu_dbg_s89_addrL_hi),
 	.dbg_s89_valL         (scpu_dbg_s89_valL),
+	.dbg_s80005c_cnt      (scpu_dbg_s80005c_cnt),
 	.dbg_scpu_iclr        (scpu_dbg_scpu_iclr),
 	.dbg_irq_vec_count    (scpu_dbg_irq_vec_count),
 	.dbg_min_p            (scpu_dbg_min_p),

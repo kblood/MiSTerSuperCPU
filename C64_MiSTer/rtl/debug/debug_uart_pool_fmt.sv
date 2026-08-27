@@ -214,6 +214,7 @@ module debug_uart_pool_fmt
 	reg  [7:0] lat_s89_addrL_lo;
 	reg  [7:0] lat_s89_addrL_hi;
 	reg  [7:0] lat_s89_valL;
+	reg  [7:0] lat_s80005c_cnt;
 	reg [15:0] lat_vic_race_hits;
 	reg [15:0] lat_cy;
 	reg [15:0] lat_jsr0, lat_jsr1, lat_jsr2, lat_jsr3;
@@ -349,7 +350,7 @@ module debug_uart_pool_fmt
 	// LINE_LEN=512 fits as a literal. Existing case items keep their
 	// 9'd literals unchanged; Verilog zero-extends them for the
 	// comparison, so no risk there.
-	localparam LINE_LEN = 10'd850;
+	localparam LINE_LEN = 10'd856;
 
 	reg [9:0] byte_idx;
 	reg       byte_pending;     // a byte has been latched but not sent
@@ -1428,7 +1429,16 @@ module debug_uart_pool_fmt
 			10'd846: line_byte = hex_nibble(lat_s89_addrL_lo[3:0]);
 			10'd847: line_byte = hex_nibble(lat_s89_valL[7:4]);
 			10'd848: line_byte = hex_nibble(lat_s89_valL[3:0]);
-			10'd849: line_byte = 8'h0A;
+			// 48th pass: bank $80 PC $005C opcode-fetch visit counter
+			// (the JML target right after the bank-$20 clear loop).
+			// cnt=00 means the CPU never reached that PC.
+			10'd849: line_byte = " ";
+			10'd850: line_byte = "S";
+			10'd851: line_byte = "A";
+			10'd852: line_byte = ":";
+			10'd853: line_byte = hex_nibble(lat_s80005c_cnt[7:4]);
+			10'd854: line_byte = hex_nibble(lat_s80005c_cnt[3:0]);
+			10'd855: line_byte = 8'h0A;
 
 			default: line_byte = 8'h20;
 		endcase
@@ -1588,6 +1598,7 @@ module debug_uart_pool_fmt
 				lat_s89_addrL_lo  <= pool.s89_addrL_lo;
 				lat_s89_addrL_hi  <= pool.s89_addrL_hi;
 				lat_s89_valL      <= pool.s89_valL;
+				lat_s80005c_cnt   <= pool.s80005c_cnt;
 				lat_vic_race_hits <= pool.vic_race_hits;
 				lat_cy    <= pool.cnt_wr02;
 				lat_jsr0  <= pool.jsr_pc_t0;
