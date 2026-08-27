@@ -2,6 +2,7 @@
 
 | Built (UTC)        | Branch              | SHA        | MD5 (short) | Subject                                    | Dirty |
 |--------------------|---------------------|------------|-------------|--------------------------------------------|-------|
+| 20260827 230717 | milestone-b-cdc-rew | 17c70c77ab | c2f05f0f    | test(wolf3d): VICE oracle peek at bank $00 | yes   |
 | 20260827 222135 | milestone-b-cdc-rew | 902d949f6b | ded4a1b7    | test(wolf3d): VICE oracle peek at bank $00 | yes   |
 | 20260827 214007 | milestone-b-cdc-rew | 94aeef4b6e | d0cff601    | debug(wolf3d): SD: 4-entry write-history r | yes   |
 | 20260827 205937 | milestone-b-cdc-rew | 0c94e844e2 | e69dc373    | debug(wolf3d): SC: write-snoop on bank $00 | yes   |

@@ -1543,6 +1543,11 @@ wire  [7:0] scpu_dbg_s390f_val;
 wire  [7:0] scpu_dbg_s390f_pc_lo;
 wire  [7:0] scpu_dbg_s390f_pc_hi;
 wire  [7:0] scpu_dbg_s390f_pc_bk;
+wire  [7:0] scpu_dbg_s3527_cnt;
+wire  [7:0] scpu_dbg_s3527_val;
+wire  [7:0] scpu_dbg_s3527_pc_lo;
+wire  [7:0] scpu_dbg_s3527_pc_hi;
+wire  [7:0] scpu_dbg_s3527_pc_bk;
 wire        scpu_dbg_scpu_iclr;
 wire [15:0] scpu_dbg_irq_vec_count;
 wire  [7:0] scpu_dbg_min_p;
@@ -2043,6 +2048,11 @@ cap_vic_wr u_cap_vic_wr (
 	.in_s390f_pc_lo (scpu_dbg_s390f_pc_lo),
 	.in_s390f_pc_hi (scpu_dbg_s390f_pc_hi),
 	.in_s390f_pc_bk (scpu_dbg_s390f_pc_bk),
+	.in_s3527_cnt   (scpu_dbg_s3527_cnt),
+	.in_s3527_val   (scpu_dbg_s3527_val),
+	.in_s3527_pc_lo (scpu_dbg_s3527_pc_lo),
+	.in_s3527_pc_hi (scpu_dbg_s3527_pc_hi),
+	.in_s3527_pc_bk (scpu_dbg_s3527_pc_bk),
 	.o_d018        (dbg_pool.vic_d018),
 	.o_d016        (dbg_pool.vic_d016),
 	.o_dd00        (dbg_pool.vic_dd00),
@@ -2240,7 +2250,12 @@ cap_vic_wr u_cap_vic_wr (
 	.o_s390f_val   (dbg_pool.s390f_val),
 	.o_s390f_pc_lo (dbg_pool.s390f_pc_lo),
 	.o_s390f_pc_hi (dbg_pool.s390f_pc_hi),
-	.o_s390f_pc_bk (dbg_pool.s390f_pc_bk)
+	.o_s390f_pc_bk (dbg_pool.s390f_pc_bk),
+	.o_s3527_cnt   (dbg_pool.s3527_cnt),
+	.o_s3527_val   (dbg_pool.s3527_val),
+	.o_s3527_pc_lo (dbg_pool.s3527_pc_lo),
+	.o_s3527_pc_hi (dbg_pool.s3527_pc_hi),
+	.o_s3527_pc_bk (dbg_pool.s3527_pc_bk)
 );
 `else
 assign dbg_pool.vic_d018         = '0;
@@ -2441,6 +2456,11 @@ assign dbg_pool.s390f_val    = '0;
 assign dbg_pool.s390f_pc_lo  = '0;
 assign dbg_pool.s390f_pc_hi  = '0;
 assign dbg_pool.s390f_pc_bk  = '0;
+assign dbg_pool.s3527_cnt    = '0;
+assign dbg_pool.s3527_val    = '0;
+assign dbg_pool.s3527_pc_lo  = '0;
+assign dbg_pool.s3527_pc_hi  = '0;
+assign dbg_pool.s3527_pc_bk  = '0;
 `endif
 
 `ifdef DBG_CAP_CPU_STATE
@@ -3095,6 +3115,11 @@ fpga64_sid_iec #(.SCPU_MCP_ACTIVE(MILESTONE_B ? 1'b1 : 1'b0)) fpga64
 	.dbg_s390f_pc_lo      (scpu_dbg_s390f_pc_lo),
 	.dbg_s390f_pc_hi      (scpu_dbg_s390f_pc_hi),
 	.dbg_s390f_pc_bk      (scpu_dbg_s390f_pc_bk),
+	.dbg_s3527_cnt        (scpu_dbg_s3527_cnt),
+	.dbg_s3527_val        (scpu_dbg_s3527_val),
+	.dbg_s3527_pc_lo      (scpu_dbg_s3527_pc_lo),
+	.dbg_s3527_pc_hi      (scpu_dbg_s3527_pc_hi),
+	.dbg_s3527_pc_bk      (scpu_dbg_s3527_pc_bk),
 	.dbg_scpu_iclr        (scpu_dbg_scpu_iclr),
 	.dbg_irq_vec_count    (scpu_dbg_irq_vec_count),
 	.dbg_min_p            (scpu_dbg_min_p),

@@ -208,6 +208,11 @@ module cap_vic_wr (
 	input  logic  [7:0] in_s390f_pc_lo,
 	input  logic  [7:0] in_s390f_pc_hi,
 	input  logic  [7:0] in_s390f_pc_bk,
+	input  logic  [7:0] in_s3527_cnt,
+	input  logic  [7:0] in_s3527_val,
+	input  logic  [7:0] in_s3527_pc_lo,
+	input  logic  [7:0] in_s3527_pc_hi,
+	input  logic  [7:0] in_s3527_pc_bk,
 
 	output logic  [7:0] o_d018,
 	output logic  [7:0] o_d016,
@@ -407,7 +412,12 @@ module cap_vic_wr (
 	output logic  [7:0] o_s390f_val,
 	output logic  [7:0] o_s390f_pc_lo,
 	output logic  [7:0] o_s390f_pc_hi,
-	output logic  [7:0] o_s390f_pc_bk
+	output logic  [7:0] o_s390f_pc_bk,
+	output logic  [7:0] o_s3527_cnt,
+	output logic  [7:0] o_s3527_val,
+	output logic  [7:0] o_s3527_pc_lo,
+	output logic  [7:0] o_s3527_pc_hi,
+	output logic  [7:0] o_s3527_pc_bk
 );
 
 	assign o_d018        = in_d018;
@@ -609,5 +619,10 @@ module cap_vic_wr (
 	assign o_s390f_pc_lo = in_s390f_pc_lo;
 	assign o_s390f_pc_hi = in_s390f_pc_hi;
 	assign o_s390f_pc_bk = in_s390f_pc_bk;
+	assign o_s3527_cnt   = in_s3527_cnt;
+	assign o_s3527_val   = in_s3527_val;
+	assign o_s3527_pc_lo = in_s3527_pc_lo;
+	assign o_s3527_pc_hi = in_s3527_pc_hi;
+	assign o_s3527_pc_bk = in_s3527_pc_bk;
 
 endmodule

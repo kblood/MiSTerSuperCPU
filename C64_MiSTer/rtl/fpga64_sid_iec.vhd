@@ -485,6 +485,11 @@ port(
 	dbg_s390f_pc_lo      : out std_logic_vector(7 downto 0);
 	dbg_s390f_pc_hi      : out std_logic_vector(7 downto 0);
 	dbg_s390f_pc_bk      : out std_logic_vector(7 downto 0);
+	dbg_s3527_cnt        : out std_logic_vector(7 downto 0);
+	dbg_s3527_val        : out std_logic_vector(7 downto 0);
+	dbg_s3527_pc_lo      : out std_logic_vector(7 downto 0);
+	dbg_s3527_pc_hi      : out std_logic_vector(7 downto 0);
+	dbg_s3527_pc_bk      : out std_logic_vector(7 downto 0);
 	-- v228: I-flag diagnostics. scpu_iclr=1 if SCPU's I-flag ever
 	-- observed at 0; irq_vec_count counts $FFFE/$FFFF reads (IRQ
 	-- vector fetches); min_p = lowest dbg_p_816 ever observed.
@@ -1491,6 +1496,11 @@ signal s28da_wr_pc_r      : std_logic_vector(23 downto 0) := (others => '0');
 signal s390f_wr_cnt_r     : std_logic_vector(7 downto 0)  := (others => '0');
 signal s390f_wr_val_r     : std_logic_vector(7 downto 0)  := (others => '0');
 signal s390f_wr_pc_r      : std_logic_vector(23 downto 0) := (others => '0');
+-- 25th pass follow-up (RTL 54th): read-snoop on SuperRAM bank $80
+-- $3527, loop 2's true last source byte.
+signal s3527_rd_cnt_r     : std_logic_vector(7 downto 0)  := (others => '0');
+signal s3527_rd_val_r     : std_logic_vector(7 downto 0)  := (others => '0');
+signal s3527_rd_pc_r      : std_logic_vector(23 downto 0) := (others => '0');
 -- v228: I-flag diagnostics for SCPU.
 --  scpu_iclr_r = '1' once dbg_p_816(2) was ever observed = 0 with SCPU
 --                active. If stays '0', SCPU never reaches I=0 — IRQ off.
@@ -5060,6 +5070,23 @@ begin
 				if cpuAddr_pre = x"FFFF" then
 					vec_hi_r <= std_logic_vector(cpuDi);
 				end if;
+				-- 25th pass follow-up (RTL 54th): SF: showed loop 2 completes
+				-- (cnt=4, matching loop 1) but writes the WRONG terminal
+				-- value ($00 instead of VICE's $1B) at $00:390F. Snoop the
+				-- READ side: does the CPU ever read SuperRAM bank $80
+				-- $3527 (loop 2's true last source byte per the 20th-pass
+				-- address arithmetic), and if so what value comes back?
+				-- Answers whether the source data itself is corrupted
+				-- (REU-transfer/SuperRAM-mirror bug) vs. read-correctly-
+				-- but-written-wrong (write-path/register bug).
+				if cpuAddr_pre = x"3527"
+				   and supercpu_en = '1' and addr_hi_816 = x"80" then
+					if s3527_rd_cnt_r /= x"FF" then
+						s3527_rd_cnt_r <= std_logic_vector(unsigned(s3527_rd_cnt_r) + 1);
+					end if;
+					s3527_rd_val_r <= std_logic_vector(cpuDi);
+					s3527_rd_pc_r  <= cpu_pc_now;
+				end if;
 				if cpuAddr_pre = x"0314" then
 					mem_314_r <= std_logic_vector(cpuDi);
 				end if;
@@ -7333,6 +7360,11 @@ dbg_s390f_val        <= s390f_wr_val_r;
 dbg_s390f_pc_lo      <= s390f_wr_pc_r(7 downto 0);
 dbg_s390f_pc_hi      <= s390f_wr_pc_r(15 downto 8);
 dbg_s390f_pc_bk      <= s390f_wr_pc_r(23 downto 16);
+dbg_s3527_cnt        <= s3527_rd_cnt_r;
+dbg_s3527_val        <= s3527_rd_val_r;
+dbg_s3527_pc_lo      <= s3527_rd_pc_r(7 downto 0);
+dbg_s3527_pc_hi      <= s3527_rd_pc_r(15 downto 8);
+dbg_s3527_pc_bk      <= s3527_rd_pc_r(23 downto 16);
 dbg_scpu_iclr        <= scpu_iclr_r;
 dbg_irq_vec_count    <= std_logic_vector(irq_vec_count_r);
 dbg_min_p            <= min_p_r;
