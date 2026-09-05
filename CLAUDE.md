@@ -67,9 +67,39 @@ MiSTer implementation:
 - **Real HW**: $D078 = SIMM config. **MiSTer**: $D078 = cache flush (repurposed)
 - **Real HW**: Optimization modes control write mirroring range. **MiSTer**: Not implemented
 - **Real HW**: ROM in banks $F0-$FF (bootmap). **MiSTer**: Minimal ROM stub at $FF00
-- **REU and SuperRAM are SEPARATE memory systems** — REU DMA only accesses C64
-  motherboard RAM, NOT SuperRAM. To copy REU→SuperRAM, software must:
-  REU FETCH → bank $00 RAM → CPU long store → SuperRAM bank.
+- **REU and SuperRAM are separate on REAL SuperCPU HW, but ALIAS THE SAME PHYSICAL
+  SDRAM on MiSTer** (found 2026-05ish in the Doom `music_num=-9` hunt, memory
+  `project_reu_superram_share_sdram.md`; re-verified 2026-09-05 against current
+  `rtl/reu.v`/`c64.sv` — still true, this note supersedes the older "SEPARATE
+  memory systems" claim below it). `rtl/sdram.v` packs 2 bytes/16-bit SDRAM word
+  keyed on addr bit 24: bank-$00 motherboard RAM uses bit24=0 (LOW byte of each
+  word); REU's own DMA address (`rtl/reu.v:235` `ram_addr <= {1'b1, addr_ram}`)
+  and SuperRAM bank/addr (`c64.sv` `scpu_sdram_addr = {1'b1, bank, c64_addr}`)
+  BOTH use bit24=1 and are muxed onto the identical `sdram_eff_addr` bus
+  (`c64.sv:1111`) — so REU address `$XXYYZZ` and SuperRAM bank `$XX` addr16
+  `$YYZZ` are the literal same physical SDRAM byte (HIGH byte of word `$XXYYZZ`).
+  **Consequence**: the moment an `.reu` image finishes loading via hps_io, ALL
+  of SuperRAM banks $01-$FF already contain that file's bytes verbatim — before
+  any loader code runs. A loader's "REU FETCH → bank $00 RAM → CPU long store →
+  SuperRAM bank" copy is a functional NO-OP at the SDRAM level whenever the REU
+  source address numerically equals the SuperRAM destination address (same
+  physical word) — it reads back what was already there regardless of whether
+  the CPU-side write path works at all. This means byte-level "does the copy
+  write the right value" probes (used extensively in the Wolf3D bank-$28 freeze
+  saga, `project_wolf3d_postreu_bank28_freeze_regression.md` passes 20-29) can
+  give a false "clean" result when source and destination alias — they prove
+  the FINAL byte is correct, not that the CPU write path executed or was
+  correct. The real hazard this predicts: a loader that (as real separate-memory
+  HW allows) reads REU source data while concurrently/previously writing an
+  OVERLAPPING SuperRAM destination range would, on real HW, be safe (genuinely
+  separate memories) but on MiSTer would corrupt its own not-yet-read source
+  data — a write-before-read self-clobber invisible to CPU-write-value snoops
+  and consistent with the run-to-run non-determinism seen in that regression.
+  (Older text, now superseded by the above: "REU and SuperRAM are SEPARATE
+  memory systems — REU DMA only accesses C64 motherboard RAM, NOT SuperRAM. To
+  copy REU→SuperRAM, software must: REU FETCH → bank $00 RAM → CPU long store →
+  SuperRAM bank." — this described the intended real-HW software contract, not
+  MiSTer's actual SDRAM-level behavior.)
 - **Doom loading**: io.prg uses REU FETCH DMA + long stores. Doom game code runs
   from SuperRAM only (no REU DMA at runtime).
 
