@@ -2387,7 +2387,12 @@ constant DEMAND_ARBITER : boolean := false;  -- iter-28: HW-INERT (busy-blocked)
 -- would otherwise be misclassified as a fast read = the dead internal-fast-fire lever.
 -- Default false => RBF-identical (b00_fast_read folds to '0', cpu_cyc/enableCpu
 -- bit-identical to the shipped arbiter).
-constant BANK00_FASTFIRE : boolean := true;   -- shipped (4c9cd300): iter-31 step 6 bank-$00 k=2 fast-fire. (Kicks-intro flicker A/B FALSIFIED cadence-as-cause: uniform 4-apart flickers identically.)
+constant BANK00_FASTFIRE : boolean := true;  -- 2026-09-05: A/B RESTORED to true alongside
+-- c64.sv's BANK00_BRAM/BANK00_FASTFIRE. The 31st-pass HW test (2x freeze-locate runs)
+-- with both OFF reproduced the IDENTICAL bank00 $0AD7/$0AF2/$0B0B freeze loop, decisively
+-- falsifying the BRAM changeover (36a8d12c6a) as the Wolf3D bank-$28 freeze root cause --
+-- see project_wolf3d_postreu_bank28_freeze_regression.md 31st pass. Restored to shipped
+-- (4c9cd300) iter-31 step 6 default; next lead is REU/SuperRAM SDRAM aliasing (30th pass).
 
 -- 2026-06-19: BADLINE-AWARE bank-$00 fast read (Kicks-intro flicker COMPAT lever).
 -- A real SuperCPU executes from its own SRAM and does NOT stall on C64 VIC badlines

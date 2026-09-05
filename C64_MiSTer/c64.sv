@@ -1104,7 +1104,13 @@ wire sdram_fast_path = 1'b0;
 //     HARD bank00_bram_access vs sdram_access arbiter split (the only
 //     death-class-adjacent change).
 // Default 0 => RBF bit-identical to shipped 3698680a (Quartus folds it away).
-localparam BANK00_BRAM = 1'b1;
+localparam BANK00_BRAM = 1'b1;  // 2026-09-05: A/B RESTORED to ON -- 31st-pass HW test (2x
+// wolf3d_freeze_pc_locate.py runs) with BANK00_BRAM/FASTFIRE both OFF reproduced the
+// IDENTICAL bank00 $0AD7/$0AF2/$0B0B freeze loop, decisively falsifying the BRAM
+// changeover (36a8d12c6a) as the Wolf3D bank-$28 freeze root cause. Reverting the lever
+// gave zero compat benefit and only cost speed, so restored to shipped default. See
+// project_wolf3d_postreu_bank28_freeze_regression.md 31st pass. Next lead: REU/SuperRAM
+// SDRAM aliasing (30th pass / project_reu_superram_share_sdram.md), not this lever.
 
 // Effective SDRAM-port mux (mirrors the sdram_pm .addr/.ce/.we/.din mux below)
 // so the BRAM sees the same write/read stream as the SDRAM.
@@ -1138,7 +1144,11 @@ wire is_capped = SIMM_CAP & ~io_cycle & ~ext_cycle & sdram_eff_addr[24]
 // kept consistent with fpga64_sid_iec.vhd BANK00_FASTFIRE. Default matches that
 // constant. When 0, the override uses the step-2 ce-gated b00_sel (RBF-equivalent to
 // the HW-validated step-2 build 36a8d12).
-localparam BANK00_FASTFIRE = 1'b1;  // shipped (4c9cd300): native bank-$00 k=2 fast-fire. (Kicks-intro flicker A/B FALSIFIED cadence-as-cause: uniform 4-apart eb49592e flickers identically.)
+localparam BANK00_FASTFIRE = 1'b1;  // 2026-09-05: A/B RESTORED to ON alongside BANK00_BRAM
+// (see note above) -- the BRAM-off A/B test decisively falsified the BRAM changeover as
+// the Wolf3D freeze cause, so both levers are back to their shipped (4c9cd300) state:
+// native bank-$00 k=2 fast-fire. (Kicks-intro flicker A/B FALSIFIED cadence-as-cause:
+// uniform 4-apart eb49592e flickers identically.)
 
 (* ramstyle = "M10K" *) reg [7:0] bank00_mem [0:65535];
 reg [7:0] bram_q;       // CONTINUOUS read of BRAM at the live bus address (1-clk64 lat)
