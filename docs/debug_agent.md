@@ -5,8 +5,9 @@ Provides instructions for debugging the MiSTer C64 SuperCPU core on live hardwar
 Use this context when launching an Agent to diagnose hardware issues.
 
 ## Connection Details
-- MiSTer IP: 192.168.50.130
-- SSH: `ssh root@192.168.50.130` (password: 1)
+- MiSTer IP: 192.168.50.131 (192.168.50.130 is a DIFFERENT, unrelated MiSTer
+  with a failing SD card — do not target it for C64/SuperCPU work).
+- SSH: `ssh root@192.168.50.131` (password: 1)
 - Core location: `/media/fat/_Test/C64.rbf`
 - WSL SSH is broken to MiSTer — use Windows native ssh/scp
 - **SSH auth**: mister_debug.py uses paramiko with password auth (key-based auth

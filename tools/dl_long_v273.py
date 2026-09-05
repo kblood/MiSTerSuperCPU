@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """DL 35s-settle confirmation re-run for v273 Phase 2 build."""
 import paramiko, time, os, hashlib
-HOST, USER, PASS = '192.168.50.130', 'root', '1'
+HOST, USER, PASS = os.environ.get('MISTER_HOST', '192.168.50.131'), 'root', '1'
 CFG = '/media/fat/config/C64.cfg'
 RBF = '/media/fat/_Test/C64.rbf'
 OUT = r'C:\LLM\C64\MiSTerSuperCPU\tools\v272_sweep2'
@@ -20,8 +20,13 @@ def run(c, cmd, t=20):
 
 
 def set_cfg(c, v):
-    cmd = "printf '" + chr(92) + "x{:02x}' | dd of={} bs=1 count=1 seek=10 conv=notrunc 2>/dev/null".format(v, CFG)
-    run(c, cmd)
+    sftp = c.open_sftp()
+    with sftp.open(CFG, 'rb+') as f:
+        f.seek(10)
+        f.write(bytes([v]))
+    sftp.close()
+    out, _ = run(c, 'xxd {} | head -1'.format(CFG))
+    print('  cfg[10] set to 0x{:02x}: {}'.format(v, out.strip()))
 
 
 def shot(c, name):

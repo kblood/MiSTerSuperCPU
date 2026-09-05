@@ -8,7 +8,7 @@ the PC where this happens to identify which DL routine misbehaves.
 """
 import os, sys, time, paramiko
 
-MISTER_HOST = '192.168.50.130'
+MISTER_HOST = os.environ.get('MISTER_HOST', '192.168.50.131')
 MISTER_USER = 'root'
 MISTER_PASS = '1'
 RBF_LOCAL  = r'C:\LLM\C64\MiSTerSuperCPU\C64_MiSTer\output_files\C64.rbf'
@@ -39,9 +39,13 @@ def set_cfg_byte10(c, val):
     """Patch C64.cfg byte 10 to val (0x0C = SCPU + overlay)."""
     out, _ = run(c, f"dd if={CFG_REMOTE} bs=1 count=1 skip=10 2>/dev/null | xxd -p")
     print(f'  current cfg[10] = 0x{out.strip()}')
-    run(c, f"printf '\\x{val:02x}' | dd of={CFG_REMOTE} bs=1 count=1 seek=10 conv=notrunc 2>/dev/null")
-    out, _ = run(c, f"dd if={CFG_REMOTE} bs=1 count=1 skip=10 2>/dev/null | xxd -p")
-    print(f'  patched cfg[10] = 0x{out.strip()}')
+    sftp = c.open_sftp()
+    with sftp.open(CFG_REMOTE, 'rb+') as f:
+        f.seek(10)
+        f.write(bytes([val]))
+    sftp.close()
+    out, _ = run(c, f"xxd {CFG_REMOTE} | head -1")
+    print(f'  patched cfg[10] line: {out.strip()}')
 
 def load_core(c):
     run(c, f'echo load_core {RBF_REMOTE} > /dev/MiSTer_cmd')
