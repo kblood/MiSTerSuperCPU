@@ -1,3 +1,7 @@
+## Active compatibility baseline (2026-09-08)
+
+The current branch restores the tested May 29 source through a new commit, preserving later history. Read `docs/compatibility-restoration-20260908.md` for the tested RBF, gameplay evidence, launch settings, and preserved local work. The current development rig is **192.168.50.131**; .130 references in this historical snapshot are stale. The following historical feature/debug notes describe the older snapshot and must not be treated as validation of subsequent experiments.
+
 ## Project Overview
 Adding 65C816 (SuperCPU) support to the MiSTer FPGA C64 core.
 The C64 core is VHDL-based, targeting the Intel Cyclone V FPGA on the DE10-Nano.
@@ -47,17 +51,8 @@ The real CMD SuperCPU has 128KB SRAM (banks $00-$01), a 1-byte write buffer
 ("CacheWrite"), and SuperRAM starting at bank $02. Key differences from our
 MiSTer implementation:
 - **Real HW**: 128KB SRAM (full bank $00+$01 mirror). **MiSTer**: bank $00 is
-  BRAM-backed as of 2026-06-14 (`BANK00_BRAM=1`, on-chip `bank00_mem[0:65535]`
-  array in `c64.sv:1143`, iter-31 "bank00-bram lever", commit `48b6f3c`
-  — memory `project_bank00_bram_lever_sized_go.md`). SDRAM is still written
-  in parallel but bank-$00 CPU/VIC/REU reads are served from the BRAM
-  (`bram_q`), not `sdram_data`. Same-cycle write+read of one address reads
-  old data (no write-forward mux), but real CPU write-then-read pairs are
-  always several clk64 apart, so no practical RAW hazard has been found
-  there (checked 2026-08-24). This supersedes the older "SDRAM passthrough
-  via `scpu_async_bridge`, `c64_ram64k`/`cpu_cache` DEAD" note (still true
-  that those two *files* are dead — only the SDRAM-passthrough claim itself
-  is stale). `c64_ram64k.vhd`/`cpu_cache.vhd` remain DEAD/uncompiled.
+  SDRAM-backed (NOT BRAM — the `c64_ram64k`/`cpu_cache` files are DEAD/uncompiled,
+  verified 2026-05-29); the CPU runs in SDRAM passthrough via `scpu_async_bridge`.
 - **Real HW**: Bank $01 = SRAM (ROM shadows). **MiSTer**: bank $01 is aliased onto
   bank $00 SDRAM via `bank01_mirror_to_00` (c64.sv:1114, v345) — RAM-correct; only
   ROM-shadow *reads* are missing (deferred, no known consumer).
@@ -67,39 +62,9 @@ MiSTer implementation:
 - **Real HW**: $D078 = SIMM config. **MiSTer**: $D078 = cache flush (repurposed)
 - **Real HW**: Optimization modes control write mirroring range. **MiSTer**: Not implemented
 - **Real HW**: ROM in banks $F0-$FF (bootmap). **MiSTer**: Minimal ROM stub at $FF00
-- **REU and SuperRAM are separate on REAL SuperCPU HW, but ALIAS THE SAME PHYSICAL
-  SDRAM on MiSTer** (found 2026-05ish in the Doom `music_num=-9` hunt, memory
-  `project_reu_superram_share_sdram.md`; re-verified 2026-09-05 against current
-  `rtl/reu.v`/`c64.sv` — still true, this note supersedes the older "SEPARATE
-  memory systems" claim below it). `rtl/sdram.v` packs 2 bytes/16-bit SDRAM word
-  keyed on addr bit 24: bank-$00 motherboard RAM uses bit24=0 (LOW byte of each
-  word); REU's own DMA address (`rtl/reu.v:235` `ram_addr <= {1'b1, addr_ram}`)
-  and SuperRAM bank/addr (`c64.sv` `scpu_sdram_addr = {1'b1, bank, c64_addr}`)
-  BOTH use bit24=1 and are muxed onto the identical `sdram_eff_addr` bus
-  (`c64.sv:1111`) — so REU address `$XXYYZZ` and SuperRAM bank `$XX` addr16
-  `$YYZZ` are the literal same physical SDRAM byte (HIGH byte of word `$XXYYZZ`).
-  **Consequence**: the moment an `.reu` image finishes loading via hps_io, ALL
-  of SuperRAM banks $01-$FF already contain that file's bytes verbatim — before
-  any loader code runs. A loader's "REU FETCH → bank $00 RAM → CPU long store →
-  SuperRAM bank" copy is a functional NO-OP at the SDRAM level whenever the REU
-  source address numerically equals the SuperRAM destination address (same
-  physical word) — it reads back what was already there regardless of whether
-  the CPU-side write path works at all. This means byte-level "does the copy
-  write the right value" probes (used extensively in the Wolf3D bank-$28 freeze
-  saga, `project_wolf3d_postreu_bank28_freeze_regression.md` passes 20-29) can
-  give a false "clean" result when source and destination alias — they prove
-  the FINAL byte is correct, not that the CPU write path executed or was
-  correct. The real hazard this predicts: a loader that (as real separate-memory
-  HW allows) reads REU source data while concurrently/previously writing an
-  OVERLAPPING SuperRAM destination range would, on real HW, be safe (genuinely
-  separate memories) but on MiSTer would corrupt its own not-yet-read source
-  data — a write-before-read self-clobber invisible to CPU-write-value snoops
-  and consistent with the run-to-run non-determinism seen in that regression.
-  (Older text, now superseded by the above: "REU and SuperRAM are SEPARATE
-  memory systems — REU DMA only accesses C64 motherboard RAM, NOT SuperRAM. To
-  copy REU→SuperRAM, software must: REU FETCH → bank $00 RAM → CPU long store →
-  SuperRAM bank." — this described the intended real-HW software contract, not
-  MiSTer's actual SDRAM-level behavior.)
+- **REU and SuperRAM are SEPARATE memory systems** — REU DMA only accesses C64
+  motherboard RAM, NOT SuperRAM. To copy REU→SuperRAM, software must:
+  REU FETCH → bank $00 RAM → CPU long store → SuperRAM bank.
 - **Doom loading**: io.prg uses REU FETCH DMA + long stores. Doom game code runs
   from SuperRAM only (no REU DMA at runtime).
 
@@ -202,29 +167,12 @@ verify GHDL-first where possible (`sim/p65c816_tb`, `sim/scpu_sysram_tb`,
 on the MiSTer (respect the shared-MiSTer ownership protocol below); (4) commit
 when green (pushes still gated); (5) record state in `docs/session_handoff.md`;
 (6) schedule the next iteration. Keep a running compat/speed baseline (Lorenz
-pass-rate + effective MHz) so each change is measured, not assumed.
-
-**Speed frontier is CLOSED** (iter-30 2026-06-13, `docs/supercpu_feature_status.md`
-top-of-file correction + memory `project_speed_frontier_closed_compat_pivot.md`):
-every cheap memory-wall lever (cache/write-buffer, page-mode, demand arbiter,
-internal-cycle fast-fire, cpuDi-mux hoist, BCD-adder, Milestone B) is FALSIFIED
-or DROPPED; `cpu_cache.vhd`/`c64_ram64k.vhd` remain dead/uncompiled — do not
-re-attempt without new evidence. The one speed lever that DID ship is the
-bank-$00 BRAM fast-fire (`project_bank00_bram_lever_sized_go.md`, commit
-`48b6f3c`, native-only k=2 — architectural floor, not a starting point for
-further tuning). WriteSmart ($D074-$D077/$D0B3) is STUB-COMPLETE (register
-decode only, no functional mirroring) and explicitly deprioritized — its
-payoff was tied to the dead cache path; do not implement further.
-
-Standing backlog toward the goal is therefore **compat-only** (re-prioritize
-freely within it): SCPU library compatibility sweep (run real SCPU software
-on HW, triage failures — see `docs/supercpu_feature_status.md` "live
-frontier"); the open Wolf3D bank-$28 freeze
-(`project_wolf3d_postreu_bank28_freeze_regression.md`) and Dragon's Lair
-slow-settle (`project_dlair_v272_regression_far_slower_than_baseline.md`)
-regressions, both implicating the REU-to-SuperRAM transfer path and both
-currently blocked on HW access; Lorenz must stay 100% in both t65 and scpu
-modes at all times.
+pass-rate + effective MHz) so each change is measured, not assumed. Standing
+backlog toward the goal (re-prioritize freely): bank-$00 speed (the CPU runs in
+SDRAM passthrough — `cpu_cache.vhd` is dead; a working cache/write-buffer is the
+big speed lever but historically caused black screens, so GHDL-prove first);
+WriteSmart register decode ($D074-$D077/$D0B3); SCPU library compatibility sweep;
+Lorenz must stay 100% in both t65 and scpu modes.
 
 ## Shared MiSTer cooperation
 The MiSTer at 192.168.50.130 is shared with another Claude agent working on
@@ -239,20 +187,6 @@ CD32/Minimig from `C:\LLM\MiSTer\CD32\`. **Before any disruptive action**
 - A non-empty `/tmp/mister_session.lock` older than 30 min is OK to ignore
 - For long disruptive sessions, write a lockfile:
   `echo "agent=c64 task='...' since=$(date -Iseconds)" > /tmp/mister_session.lock`
-- **Lock only while ACTIVELY using the rig (deploy/screenshot/keys/UART/test) —
-  NOT during a local Quartus build.** A ~35-min build runs on this machine/WSL; the
-  rig is idle the whole time, so holding the lock just blocks the other agent for
-  nothing. Pattern: build with the rig RELEASED; re-claim the lock only when the
-  build finishes and you're about to deploy + test (a few minutes); release again
-  the moment you're done. Don't lock for the duration of work that doesn't touch
-  the rig.
-- **Releasing the core = return the MiSTer to the MENU, not just clear the lock.**
-  When done with the rig, BOTH (a) write a `NOLOCK c64 ... rig free` line to
-  `/tmp/mister_session.lock` AND (b) unload our C64 core back to the menu so the
-  other agent doesn't inherit a loaded C64:
-  `echo load_core /media/fat/menu.rbf > /dev/MiSTer_cmd` (verify
-  `cat /tmp/CORENAME` becomes `MENU`). Leaving CORENAME=C64 is an incomplete
-  release. See memory `feedback_lock_only_during_active_rig_use.md`.
 
 Full protocol: `docs/agent-cooperation.md`. Read it before any cross-slice
 operation (replacing `/media/fat/MiSTer`, killing daemon, etc.).

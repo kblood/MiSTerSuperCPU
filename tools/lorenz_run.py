@@ -18,7 +18,7 @@ CPU mode is set via cfg byte 10 mutation (status[82]=SuperCPU bit 2):
 """
 import os, sys, time, paramiko, hashlib
 
-HOST, USER, PASS = os.environ.get('MISTER_HOST', '192.168.50.131'), 'root', '1'
+HOST, USER, PASS = '192.168.50.130', 'root', '1'
 CFG = '/media/fat/config/C64.cfg'
 MGL = '/media/fat/_Test/lorenz_disk1.mgl'           # legacy: disk only (needs mtype)
 MGL_AUTO = '/media/fat/_Test/lorenz_autoload.mgl'    # disk + autoload PRG (no keys); SD not /tmp (shared /tmp full)

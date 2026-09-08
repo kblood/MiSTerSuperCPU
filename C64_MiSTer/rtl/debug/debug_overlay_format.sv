@@ -297,17 +297,13 @@ module debug_overlay_format
 				default: glyph_id = G_SP;
 			endcase
 
-			// ===== Row 8: ZP=[14 hex chars = 7 bytes, bisection grid] ====
-			// v247 (superseded 2026-08-24): was the IRQ stub's REU dispatch
-			// routine at $0080-$0086 (Doom-era, now dead/uncompiled path).
-			// Repurposed as a zero-page/low-RAM bisection grid for the
-			// Asterix low-RAM-zeroed bug: mem_80..mem_86 registers (same
-			// wiring) now snoop $0002, $0030, $0060, $0090, $00C0, $00F0,
-			// $0200 respectively. See
-			// project_asterix_postspace_lowram_zeroed_root_cause.md.
+			// ===== Row 8: 80=[14 hex chars = 7 bytes $0080..$0086] ====
+			// v247: rest of the IRQ stub's REU dispatch routine. v246
+			// captured up to $007F (LDA $5B); these bytes show the next
+			// STA $DFxx that uses A and any subsequent ops.
 			4'd8: case (cell_x)
-				5'd0:  glyph_id = 6'd35;      // 'Z'
-				5'd1:  glyph_id = 6'd25;      // 'P'
+				5'd0:  glyph_id = 6'd8;       // '8'
+				5'd1:  glyph_id = 6'd0;       // '0'
 				5'd2:  glyph_id = G_EQ;
 				5'd3:  glyph_id = hex(pool.mem_80[7:4]);
 				5'd4:  glyph_id = hex(pool.mem_80[3:0]);
@@ -323,27 +319,6 @@ module debug_overlay_format
 				5'd14: glyph_id = hex(pool.mem_85[3:0]);
 				5'd15: glyph_id = hex(pool.mem_86[7:4]);
 				5'd16: glyph_id = hex(pool.mem_86[3:0]);
-				// 2026-08-24 (15th pass): cells 17-20 repurposed again.
-				// The write-attribution bitmaps that lived here (mem_87/
-				// mem_88, decisively read as $00/$00 — neither REU DMA nor
-				// a CPU store ever touched the $0AC0-$0B10 checkpoint
-				// range) already answered their question; that data isn't
-				// needed live anymore (still in mem_87/mem_88 if a future
-				// pass wants it back). vecfetch_addr's own question is now
-				// also settled (confirmed $FFE7 native BRK vector, 17th
-				// pass) so this cell group is repurposed again (18th pass)
-				// to show jmlvec_hi/jmlvec_bank: the actual CPU-bus-read
-				// bytes at $04FD/$04FE, i.e. loader.prg's JML ($04FC) exit
-				// vector's hi+bank bytes. VICE ground truth is $00/$20
-				// (target $20:0000, boots clean) — see
-				// project_wolf3d_postreu_bank28_freeze_regression.md
-				// 18th-pass update. If HW disagrees, the REU/SuperRAM
-				// write path for the skip-flag table is the bug.
-				5'd17: glyph_id = hex(pool.jmlvec_hi[7:4]);
-				5'd18: glyph_id = hex(pool.jmlvec_hi[3:0]);
-				5'd19: glyph_id = hex(pool.jmlvec_bank[7:4]);
-				5'd20: glyph_id = hex(pool.jmlvec_bank[3:0]);
-				5'd21: glyph_id = G_SP;
 				default: glyph_id = G_SP;
 			endcase
 
@@ -406,24 +381,6 @@ module debug_overlay_format
 				5'd11: glyph_id = hex(pool.wr_df01_pc[11:8]);
 				5'd12: glyph_id = hex(pool.wr_df01_pc[7:4]);
 				5'd13: glyph_id = hex(pool.wr_df01_pc[3:0]);
-				// 2026-08-24 Wolf3D wild-jump investigation: SP=####
-				// packed into this row's 8 free cells (14-21).
-				// cpu_sp (already wired end-to-end since v280 Doom
-				// triage, never displayed on an overlay row) is the
-				// live 16-bit P65C816 stack pointer. NMI is ruled out
-				// (N=0000 confirmed at all 7 timeline timepoints) --
-				// this checks the alternative theory: stack corruption
-				// causing an accidental RTI/RTL that pops a garbage
-				// E-equivalent bit and/or a garbage return address.
-				// See project_wolf3d_postreu_bank28_freeze_regression.md.
-				5'd14: glyph_id = G_SP;
-				5'd15: glyph_id = G_S;
-				5'd16: glyph_id = G_P;
-				5'd17: glyph_id = G_EQ;
-				5'd18: glyph_id = hex(pool.cpu_sp[15:12]);
-				5'd19: glyph_id = hex(pool.cpu_sp[11:8]);
-				5'd20: glyph_id = hex(pool.cpu_sp[7:4]);
-				5'd21: glyph_id = hex(pool.cpu_sp[3:0]);
 				default: glyph_id = G_SP;
 			endcase
 
@@ -449,38 +406,17 @@ module debug_overlay_format
 				5'd12: glyph_id = hex(pool.cnt_wr02_chg[11:8]);
 				5'd13: glyph_id = hex(pool.cnt_wr02_chg[7:4]);
 				5'd14: glyph_id = hex(pool.cnt_wr02_chg[3:0]);
-				// 2026-08-24 Wolf3D wild-jump investigation: N=####
-				// packed into this row's 7 free cells (15-21).
-				// nmi_vec_count (already wired end-to-end, dbg_pool
-				// -> c64.sv -> fpga64_sid_iec.vhd nmi_vec_count_r,
-				// previously uncaptured on any overlay row) counts
-				// every native-mode NMI vector fetch since reset.
-				// >0 during the t=15-30s wild-jump window would
-				// confirm a spurious NMI as the E-flag-flip trigger.
-				// See project_wolf3d_postreu_bank28_freeze_regression.md.
-				5'd15: glyph_id = G_SP;
-				5'd16: glyph_id = G_N;
-				5'd17: glyph_id = G_EQ;
-				5'd18: glyph_id = hex(pool.nmi_vec_count[15:12]);
-				5'd19: glyph_id = hex(pool.nmi_vec_count[11:8]);
-				5'd20: glyph_id = hex(pool.nmi_vec_count[7:4]);
-				5'd21: glyph_id = hex(pool.nmi_vec_count[3:0]);
 				default: glyph_id = G_SP;
 			endcase
 
 			// ===== Row 12: O=## ## ## ## F=#  v250 trace ring opcodes ====
 			// v250: row 12 repurposed. trace_op0..op3 = opcode bytes at
-			// each PC in the trace ring. F=1 once frozen.
-			// 20th pass (2026-08-24, Wolf3D wild-jump investigation): the
-			// freeze trigger is now the FIRST opcode fetch with PC bank=0,
-			// PC>$07DB after loader.prg's $0700 entry (see loader_armed_r,
-			// fpga64_sid_iec.vhd) -- i.e. the moment execution leaves
-			// loader.prg's own 220-byte relocated code block. trace_op3 =
-			// opcode byte AT that moment; trace_op0..op2 = the 3 opcodes
-			// immediately before it. The old $DF01-write/Doom-dispatcher
-			// trigger this row/row 14 used through v249-v287 doesn't fire
-			// in the Wolf3D flow and is superseded here (still described
-			// in git history if ever needed again for that investigation).
+			// each PC in the trace ring. trace_op3 = the opcode at the
+			// STA $DF01 trigger (should be $8D = STA absolute). F=1 once
+			// the ring has frozen on the 33rd STA $DF01 write (skip 32
+			// to clear loader/setup writes and land in steady-state IRQ
+			// handler). v249 confirmed mem_8C/02/03 identical T65/SCPU
+			// so this row is freed for trace-ring data.
 			4'd12: case (cell_x)
 				5'd0:  glyph_id = 6'd24;         // 'O'   (G_O = 24)
 				5'd1:  glyph_id = G_EQ;
@@ -499,56 +435,6 @@ module debug_overlay_format
 				5'd14: glyph_id = G_F;
 				5'd15: glyph_id = G_EQ;
 				5'd16: glyph_id = hex({3'b000, pool.trace_frozen});
-				// 2026-08-24 Wolf3D wild-jump investigation: IV=##
-				// packed into this row's 5 free cells (17-21). Second
-				// placement attempt -- row 7 (where V=#### already
-				// lives) turned out to sit inside Wolf3D's dithered 3D
-				// viewport texture at every sampled timepoint (t=5..90s),
-				// making anything placed there unreadable regardless of
-				// content -- confirmed by diffing raw (unfiltered) row-7
-				// crops across timepoints and finding a static dithered
-				// checkerboard, not overlay glyphs. Row 12 (this row)
-				// sits in the status-bar band and read cleanly at every
-				// timepoint including t=90s. irq_vec_count[7:0] (lower
-				// byte only -- 5 free cells isn't enough for the full
-				// 16-bit field, but zero-vs-incrementing is all this
-				// probe needs) counts CPU reads at $FFFE/$FFFF (the
-				// emulation-mode IRQ/BRK vector). loader.prg executes SEI
-				// as its first instruction with no CLI after, so IV=00
-				// throughout is the SEI-correctness prediction; any
-				// nonzero/incrementing value means the core dispatches an
-				// IRQ despite I=1 -- an emulation-mode interrupt-masking
-				// bug in its own right.
-				// See project_wolf3d_postreu_bank28_freeze_regression.md.
-				// 18th/19th pass: irq_vec_count settled at 0 throughout
-				// every capture this saga (SEI-correctness confirmed, no
-				// masked-interrupt bug) -- question answered, cell freed.
-				// Now shows last_07b9: the last-read value of C64 RAM
-				// $07B9 (skip-table REU source mid-byte), disambiguating
-				// the jmlvec HW/VICE divergence (see jmlvec_hi_r comment
-				// in fpga64_sid_iec.vhd).
-				5'd17: glyph_id = hex(4'd9);     // '9'
-				5'd18: glyph_id = G_EQ;
-				5'd19: glyph_id = hex(pool.last_07b9[7:4]);
-				5'd20: glyph_id = hex(pool.last_07b9[3:0]);
-				// 26th pass (2026-08-25): last free cell in this row.
-				// trace_pc0/pc3 are already full 24-bit (PBR:PC) internally
-				// (see trace_pc0_r in fpga64_sid_iec.vhd) but row 14 below
-				// only ever displayed the low 16 bits, so the bank byte of
-				// the 3 pre-trigger ring entries was invisible even though
-				// it was already captured -- this is a display-only fix,
-				// no new capture RTL. Shows trace_pc0[19:16] (bank nibble
-				// of the FIRST pre-trigger opcode fetch) paired with row
-				// 14 cell 21 below (trace_pc2[19:16], the LAST pre-trigger
-				// fetch) to answer: was the whole ring already in bank 0
-				// (fitting "REU-transfer-loop exits early"), or did it
-				// start in a different bank (e.g. $2 for bank $20,
-				// legitimate native game code) and only cross into bank 0
-				// at the trigger? No label fits in 1 cell -- position is
-				// fixed, read by row/cell like the rest of this ring. See
-				// project_wolf3d_postreu_bank28_freeze_regression.md 26th
-				// pass "Next step".
-				5'd21: glyph_id = hex(pool.trace_pc0[19:16]);
 				default: glyph_id = G_SP;
 			endcase
 
@@ -618,37 +504,21 @@ module debug_overlay_format
 				5'd18: glyph_id = hex(pool.rti_pc[11:8]);
 				5'd19: glyph_id = hex(pool.rti_pc[7:4]);
 				5'd20: glyph_id = hex(pool.rti_pc[3:0]);
-				// 2026-08-24 (14th pass): raw call_depth[3:0] nibble
-				// sampled A,6,D,7,8,6,6 across t=5..90s -- noisy, not
-				// flat, but ambiguous (a wrapped signed nibble can't
-				// distinguish true depth 7 from true depth 23).
-				// Replaced with call_depth_maxabs: a saturating (never
-				// decrements, clamped at 15) magnitude tracker. Its
-				// value across the same 7 timestamped samples is
-				// monotonic non-decreasing, so the *trajectory* pins
-				// down whether abnormal depth appears specifically
-				// during the t=15-30s divergence window (would jump
-				// there and not before) versus already being present
-				// at t=5s from ordinary KERNAL/IRQ nesting (flat from
-				// the start). See
-				// project_wolf3d_postreu_bank28_freeze_regression.md.
-				5'd21: glyph_id = hex(pool.call_depth_maxabs);
 				default: glyph_id = G_SP;
 			endcase
 
 			// ===== Row 14: T=#### #### #### #### v250 trace ring PCs =====
-			// v250: trace_pc0..pc3 = PCs at the last 4 opcode_fetch_pulses.
-			// 20th pass (2026-08-24): see row 12's updated comment -- ring
-			// now freezes on the first opcode fetch outside loader.prg's
-			// own $0700-$07DB footprint (PC bank=0, PC>$07DB, after
-			// arming at the $0700 entry). trace_pc3 = the PC AT that
-			// moment (should read >$07DB if this fires as designed);
-			// trace_pc0..pc2 = the 3 PCs immediately before it, which
-			// should still read <=$07DB if this is a legitimate
-			// straight-line fall-through off the end of loader.prg's own
-			// code (relocation-copy bounds bug), or could jump around
-			// erratically even before crossing $07DB if it's a genuine
-			// wild branch triggered from inside the loader's own code.
+			// v250: trace_pc0..pc3 = PCs at the last 4 opcode_fetch_pulses
+			// before STA $DF01 fired (frozen on the 33rd DF01 write — see
+			// row 12 F flag). Bank=0 in emu mode so we show only the
+			// lower 16 bits. Reading order trace_pc0 (oldest) -> trace_pc3
+			// (= STA $DF01 PC). trace_pc2 = LDA #imm (A9 immediate value
+			// fed to STA $DF01); trace_pc1 = JSR/JMP/branch into the
+			// routine. T65 expected to land on $852B/$8835/$805F (FF00-
+			// triggered FETCH cmd $FD); SCPU stuck at $8D2A (immediate-
+			// fire FETCH cmd $A1). The trace_pc1 difference IS the
+			// divergent caller. v249 confirmed wr02/wr03 PCs identical
+			// so this row is freed for trace-ring data.
 			4'd14: case (cell_x)
 				5'd0:  glyph_id = 6'd29;         // 'T'   (G_T = 29)
 				5'd1:  glyph_id = G_EQ;
@@ -671,17 +541,6 @@ module debug_overlay_format
 				5'd18: glyph_id = hex(pool.trace_pc3[11:8]);
 				5'd19: glyph_id = hex(pool.trace_pc3[7:4]);
 				5'd20: glyph_id = hex(pool.trace_pc3[3:0]);
-				// 26th pass (2026-08-25): last free cell in this row.
-				// Pairs with row 12 cell 21 (trace_pc0[19:16]) -- see that
-				// comment for the full rationale. This is trace_pc2's bank
-				// nibble: trace_pc2 is the LAST pre-trigger opcode fetch
-				// (immediately before trace_pc3, the triggering fetch that
-				// crossed $07DB), so this cell is the single most
-				// diagnostic bit of new data for the "same bank throughout
-				// vs. cross-bank wild jump" question. trace_pc0..pc3 are
-				// already 24-bit internally (see trace_pc0_r in
-				// fpga64_sid_iec.vhd) -- this is a display-only addition.
-				5'd21: glyph_id = hex(pool.trace_pc2[19:16]);
 				default: glyph_id = G_SP;
 			endcase
 

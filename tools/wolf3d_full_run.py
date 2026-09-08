@@ -8,7 +8,7 @@ differentiate Doom-data-specific bugs from shared recompiler-runtime/65816 bugs.
 Captures UART at 30s/60s/120s/240s. Saves screenshots."""
 import os, time, paramiko
 
-HOST,USER,PASS = os.environ.get('MISTER_HOST', '192.168.50.131'),'root','1'
+HOST,USER,PASS = '192.168.50.130','root','1'
 RBF = '/media/fat/_Test/C64.rbf'
 CFG = '/media/fat/config/C64.cfg'
 LOADER_LOCAL = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'loader.prg')

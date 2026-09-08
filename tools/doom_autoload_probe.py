@@ -12,7 +12,7 @@ init + id Software credits + main menu reached unattended.
 """
 import paramiko, time, os, sys, hashlib, datetime, socket
 
-HOST, USER, PASS = os.environ.get('MISTER_HOST', '192.168.50.131'), 'root', '1'
+HOST, USER, PASS = '192.168.50.130', 'root', '1'
 MGL_LOCAL = 'tools/_doom_autoload.mgl'
 LOADER_LOCAL = 'tools/doom_loader.prg'
 MGL_REMOTE = '/media/fat/_Computer/_SuperCPU/_doom_autoload.mgl'
@@ -66,14 +66,8 @@ def main():
     sftp.put(MGL_LOCAL, MGL_REMOTE)
     sftp.put(LOADER_LOCAL, LOADER_REMOTE)
 
-    # SCPU + overlay + debug UART (0x04 | 0x08 | 0x80) -- the final UART
-    # read at the end of this script needs bit 7 set, which the old 0x0C
-    # never did.
-    with sftp.open(CFG_REMOTE, 'rb+') as f:
-        f.seek(10)
-        f.write(bytes([0x8C]))
-    out, _ = run(c, 'xxd %s | head -1' % CFG_REMOTE)
-    print('cfg[10]:', out.strip())
+    # SCPU + overlay
+    run(c, "printf '\\x0c' | dd of=%s bs=1 count=1 seek=10 conv=notrunc 2>/dev/null" % CFG_REMOTE)
 
     # Reload core fresh so REU SDRAM starts clean
     run(c, 'echo load_core %s > /dev/MiSTer_cmd' % RBF_REMOTE)

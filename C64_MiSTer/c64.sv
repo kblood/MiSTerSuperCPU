@@ -346,23 +346,7 @@ pll pll
 // the v2 wedge at $48B6 is caused specifically by the async CDC, not
 // Path B bridge code. Pair with SAME_CLOCK_PASSTHROUGH='1' in
 // fpga64_sid_iec.vhd to fully bypass MCP FSM at same-clock.
-// Milestone B (clk_cpu=clk64 + MCP bridge) — HW-FALSIFIED 2026-05-30, kept OFF.
-// Sim (RATIO=2: handshake/RMW/CIA/IRQ + system boot + SuperRAM) all PASS, and a
-// full build STA-"closed" (clk64 setup +2.41ns). BUT on silicon it BOOTS yet
-// intermittently WEDGES under Lorenz scpu (3/3 post-reboot runs failed; the
-// 32MHz control is clean). Root cause: scpu_async_bridge SUSTAINS cpu_enable_reg
-// across consecutive clk_cpu edges in CPU_IDLE (F.3' v2, for multi-cycle ops),
-// so the P65C816 advances on consecutive 64MHz edges — which INVALIDATES the
-// `set_multicycle_path -setup 2 -to *P65C816:cpu|*` constraint in C64.sdc (that
-// constraint is only valid when enable is the sparse arbiter pulse, i.e. in
-// passthrough). STA therefore MASKED real setup violations on the CPU's deep
-// internal combinational paths, which do NOT close at 64MHz single-cycle.
-// => clk64 is not viable with this core under sustain-enable. Path forward:
-// quantify true 64MHz CPU slack (rebuild w/o that multicycle), try clk_cpu=clk48,
-// or pursue the demand arbiter (Milestone C) at clk32 instead. Leave at 0.
-// Full case: docs/session_handoff.md + memory project_milestone_b_*.
-localparam MILESTONE_B = 0;
-wire clk_cpu = MILESTONE_B ? clk64 : clk_sys;
+wire clk_cpu = clk_sys;
 
 wire [63:0] reconfig_to_pll;
 wire [63:0] reconfig_from_pll;
@@ -620,7 +604,7 @@ cartridge cartridge
 	.mem_ce(ram_ce),
 	.mem_ce_out(cart_ce),
 	.mem_write_out(cart_we),
-	.mem_in(sdram_data_eff),
+	.mem_in(sdram_data),
 	.mem_out(cart_wrdata),
 	.mem_addr(cart_addr),
 	.mem_req(cart_mem_req),
@@ -1075,178 +1059,7 @@ wire scpu_fast_path;
 // bug. LKG sdram_pm doesn't have a `fast_path` input, so the port is
 // removed below. sdram_fast_path wire kept as a stub so fpga64_sid_iec's
 // scpu_fast_path_o output still has a sink (driven '0' since unused).
-// 2026-05-30: Build-1 turbo bisect (aafa4a4 Build-C controller + fast_path)
-// HW-FALSIFIED — the Build-C controller alone (arbiter unchanged) corrupts
-// the Doom REU->SuperRAM transfer (BRK $00:000A). Reverted to Build B stub.
-// See docs/turbo_build1_controller_falsified.md.
 wire sdram_fast_path = 1'b0;
-
-// ============================================================================
-// iter-31 (2026-06-14): AUTHORITATIVE bank-$00 (bottom-64KB) on-chip BRAM.
-// The real CMD SuperCPU's FAST tier is the 128KB SRAM (banks $00/$01); we run
-// bank $00 in slow SDRAM (4-apart cpu_cyc cadence). Doom spends 38.8% of CPU
-// SDRAM accesses in bank $00 (measured by BANKFRAC_OBSERVER, build 20520ae5).
-// This BRAM *is* the bottom 64KB (NOT a cache of SDRAM => no fill, no coherency
-// race => OUTSIDE the 6-dead-lever setup-time death class). One BRAM serves CPU
-// + VIC + REU because all three resolve bank $00 through the single sdram_pm
-// port via cart_addr/sdram_data (time-multiplexed bus): see c64.sv read path
-// cartridge.mem_in -> data_out -> c64_data_in -> fpga64.ramDin -> buslogic
-// dataToCpu/dataToVic. Classifier = (eff SDRAM addr [24:16]==0): cart ROM and
-// SuperRAM are bit24=1 / [24:20]=00001 (cartridge.v get_bank, reu.v {1,addr}).
-// The bank $01->$00 mirror already routes to cart_addr (bottom 64KB) so the
-// alias is automatic.
-//
-// STAGED (Codex go-staged, memory/project_bank00_bram_lever_sized_go.md):
-//   BANK00_BRAM=1 STEP 2-5  : BRAM is the read SOURCE, SDRAM still read at
-//     4-apart (no arbiter change => not the death class). C64 boot + VIC + Doom
-//     render clean <=> BRAM byte-faithful (CPU AND VIC eat bram_q).
-//   STEP 6 (future, gated)  : drop SDRAM ce for bank $00 + k=2 fast-fire with a
-//     HARD bank00_bram_access vs sdram_access arbiter split (the only
-//     death-class-adjacent change).
-// Default 0 => RBF bit-identical to shipped 3698680a (Quartus folds it away).
-localparam BANK00_BRAM = 1'b1;  // 2026-09-05: A/B RESTORED to ON -- 31st-pass HW test (2x
-// wolf3d_freeze_pc_locate.py runs) with BANK00_BRAM/FASTFIRE both OFF reproduced the
-// IDENTICAL bank00 $0AD7/$0AF2/$0B0B freeze loop, decisively falsifying the BRAM
-// changeover (36a8d12c6a) as the Wolf3D bank-$28 freeze root cause. Reverting the lever
-// gave zero compat benefit and only cost speed, so restored to shipped default. See
-// project_wolf3d_postreu_bank28_freeze_regression.md 31st pass. Next lead: REU/SuperRAM
-// SDRAM aliasing (30th pass / project_reu_superram_share_sdram.md), not this lever.
-
-// Effective SDRAM-port mux (mirrors the sdram_pm .addr/.ce/.we/.din mux below)
-// so the BRAM sees the same write/read stream as the SDRAM.
-wire [24:0] sdram_eff_addr = io_cycle ? (cart_mem_req ? cart_addr   : io_cycle_addr ) : ext_cycle ? reu_ram_addr : scpu_sdram_addr;
-wire        sdram_eff_ce   = io_cycle ? (cart_mem_req ? cart_ce     : io_cycle_ce   ) : ext_cycle ? reu_ram_ce   : cart_ce;
-wire        sdram_eff_we   = io_cycle ? (cart_mem_req ? cart_we     : io_cycle_we   ) : ext_cycle ? reu_ram_we   : cart_we;
-wire  [7:0] sdram_eff_din  = io_cycle ? (cart_mem_req ? cart_wrdata : io_cycle_data ) : ext_cycle ? reu_ram_dout : cart_wrdata;
-wire        is_bank00      = (sdram_eff_addr[24:16] == 9'b0);
-
-// SIMM-detect cap (iter-33c, 2026-06-16): make SCPU CPU reads of SuperRAM banks
-// $F0-$FE return a non-echoing sentinel so a bank-walk RAM-size probe TERMINATES.
-// WHY: SuperCPU-aware software (SynthMark64, likely GEOS et al.) sizes SuperRAM by
-// writing a ramp to bank:$0400 of ascending banks and reading it back, counting
-// banks-until-fail with a single-byte counter and NO upper bound. Our SuperRAM
-// echoes ALL 256 banks => the counter wraps $FF->$00 => "0 KB (0 BANKS)". Real HW
-// reserves high banks ($F0-$FF) for bootmap ROM (non-echoing), so the probe stops.
-// Capping $F0-$FE => probe stops at $F0 => reports 240 banks / 15360 KB.
-// SAFE: doom.reu banks $F0-$FE are entirely empty (verified) and Doom's data lives
-// in $00-$EF + the loader table in $FF (NOT capped), so no validated title is
-// affected. Only the CPU/cartridge read (sdram_data_eff) is gated; VIC uses raw
-// sdram_data and never reads these banks. Latency-matched via is_capped_q like the
-// bank-$00 BRAM override. Gate on the SCPU CPU access (not io/ext DMA) so the REU
-// doom.reu load and the loader's REU-DMA table read in $FF are untouched.
-localparam SIMM_CAP      = 1'b1;
-localparam [7:0] CAP_LO  = 8'hF0;   // first capped bank (probe stops here -> 240 banks)
-localparam [7:0] CAP_HI  = 8'hFE;   // last capped bank ($FF kept for Doom loader table)
-wire is_capped = SIMM_CAP & ~io_cycle & ~ext_cycle & sdram_eff_addr[24]
-               & (sdram_eff_addr[23:16] >= CAP_LO) & (sdram_eff_addr[23:16] <= CAP_HI);
-
-// iter-31 step 6: fast-fire bank-$00 READS 2-apart (BRAM matched latency). Must be
-// kept consistent with fpga64_sid_iec.vhd BANK00_FASTFIRE. Default matches that
-// constant. When 0, the override uses the step-2 ce-gated b00_sel (RBF-equivalent to
-// the HW-validated step-2 build 36a8d12).
-localparam BANK00_FASTFIRE = 1'b1;  // 2026-09-05: A/B RESTORED to ON alongside BANK00_BRAM
-// (see note above) -- the BRAM-off A/B test decisively falsified the BRAM changeover as
-// the Wolf3D freeze cause, so both levers are back to their shipped (4c9cd300) state:
-// native bank-$00 k=2 fast-fire. (Kicks-intro flicker A/B FALSIFIED cadence-as-cause:
-// uniform 4-apart eb49592e flickers identically.)
-
-(* ramstyle = "M10K" *) reg [7:0] bank00_mem [0:65535];
-reg [7:0] bram_q;       // CONTINUOUS read of BRAM at the live bus address (1-clk64 lat)
-reg       is_bank00_q;  // bank-$00-ness of the address bram_q reflects (FASTFIRE select)
-reg       is_capped_q;  // SIMM-cap-ness of the in-flight read (latency-matched to sdram_data)
-reg       b00_sel;      // step-2 ce-gated bank-$00 READ select (used when FASTFIRE=0)
-always @(posedge clk64) begin
-	// write port (both modes): authoritative bottom-64KB store.
-	if (sdram_eff_ce & sdram_eff_we & is_bank00) bank00_mem[sdram_eff_addr[15:0]] <= sdram_eff_din;
-	// CONTINUOUS read: bram_q tracks the bus address EVERY clk64, decoupled from ce.
-	// REQUIRED for fast bank-$00 reads (they pulse no cpu_cyc => no ramCE => no ce to
-	// capture on). Byte-equivalent to the step-2 ce-gated read at the consume edge in
-	// the 4-apart cadence (the bus addr is stable >=1 clk64 before the consumer latches).
-	// Write-forwarded: a same-cycle write to the tracked address is visible to the very
-	// next read of it immediately (matches VICE/real-SRAM semantics — no RAW staleness).
-	bram_q      <= (sdram_eff_ce & sdram_eff_we & is_bank00) ? sdram_eff_din
-	                                                          : bank00_mem[sdram_eff_addr[15:0]];
-	// This was captured UNCONDITIONALLY from whatever requester currently owns the
-	// shared sdram_eff_* bus, with no exclusion for io_cycle/ext_cycle DMA and no
-	// exclusion for writes. So a REU write to bank $00 (e.g. the REU-to-bank00-to-
-	// SuperRAM load pattern) sets is_bank00_q for one cycle, and the immediately-
-	// following CPU/VIC access - whatever it actually targets - wrongly gets bram_q's
-	// stale pre-write byte via b00_override. Mirror the SIMM_CAP/is_capped precedent
-	// below, which already excludes io_cycle/ext_cycle for exactly this reason ("gate
-	// on the SCPU CPU access, not io/ext DMA, so REU DMA is untouched") - that
-	// exclusion was never applied here. NOTE (2026-08-27): this closes a real hazard
-	// (matches VICE/real-SRAM read-after-write semantics) but HW-testing proved it is
-	// NOT the cause of the Wolf3D bank-$28 freeze (project_wolf3d_postreu_bank28_freeze_
-	// regression.md, 12th pass) - that freeze persists unchanged with this fix applied.
-	// Leading theory there is now a separate CPU/VIC cross-requester race on this same
-	// shared bram_q register, not yet fixed.
-	is_bank00_q <= is_bank00 & ~io_cycle & ~ext_cycle;
-	is_capped_q <= is_capped;
-	// step-2 ce-gated select (only consulted when BANK00_FASTFIRE=0). Same io/ext
-	// exclusion applied here for consistency, even though FASTFIRE=1 is shipped and this
-	// path is currently dead — keeps the fallback mode correct if ever re-enabled.
-	if (sdram_eff_ce) b00_sel <= is_bank00 & ~sdram_eff_we & ~io_cycle & ~ext_cycle;
-end
-
-// Diagnostic (Wolf3D bank-28 freeze, 13th pass, 2026-08-27): does a bank-$00
-// access from ONE requester class land inside the window where a DIFFERENT
-// class's bank-$00 access is still "in flight" (issued but not necessarily
-// consumed yet)? bram_q/is_bank00_q are SINGLE registers shared by every
-// requester that can touch bank $00. Four classes, mutually exclusive per
-// sdram_eff_ce pulse: IO/cart (io_cycle), REU-DMA-hijack (cpu_has_bus='1' AND
-// dma_cycle='1' — REU FETCH/STASH hijacks the CPU's OWN bus position for one
-// cycle, per fpga64_sid_iec.vhd dma_active, so it is NOT distinguishable from
-// a genuine CPU access by cpu_has_bus alone), genuine CPU (cpu_has_bus='1'
-// AND dma_cycle='0'), and VIC (cpu_has_bus='0', the only remaining case —
-// ext_cycle's own REU-image SDRAM port never touches bank $00, its address
-// always has bit24 set). Counts the OPPORTUNITY for the race only — does not
-// touch the actual read/data path.
-//
-// HW RESULT (2026-08-27): RC:0000 for the entire duration of a full Wolf3D
-// freeze repro (t=30s through t=240s, i.e. well before AND deep inside the
-// freeze) and RC:0000 across a full clean Lorenz-scpu pass. The
-// cross-requester bank-$00 race hypothesis is RULED OUT as the freeze
-// mechanism. See project_wolf3d_postreu_bank28_freeze_regression.md
-// (13th-pass section) for the next hypothesis.
-wire       is_bank00_ce = sdram_eff_ce & is_bank00;
-wire [1:0] req_class = io_cycle                  ? 2'd3   // IO/cart
-                      : (cpu_has_bus & dma_cycle) ? 2'd2   // REU-DMA hijack (masquerades as CPU)
-                      : cpu_has_bus                ? 2'd1  // genuine CPU
-                      :                              2'd0; // VIC
-reg        pend_valid;
-reg  [1:0] pend_class;
-reg  [3:0] pend_ctr;
-reg [15:0] vic_race_hits;   // name kept for the already-wired dbg_pool field; now a general cross-requester-class bank00 collision count
-always @(posedge clk64) begin
-	if (is_bank00_ce) begin
-		if (pend_valid & (req_class != pend_class)) vic_race_hits <= vic_race_hits + 16'd1;
-		pend_valid <= 1'b1;
-		pend_class <= req_class;
-		pend_ctr   <= 4'd6;
-	end else if (pend_ctr != 4'd0) begin
-		pend_ctr <= pend_ctr - 4'd1;
-		if (pend_ctr == 4'd1) pend_valid <= 1'b0;
-	end
-end
-
-// Override the CPU/VIC/REU-C64 read byte for bank-$00 reads with the BRAM value.
-// FASTFIRE: select on the continuous is_bank00_q (the fast read pulses no ce so b00_sel
-// would never assert for it). 4-apart: step-2 ce-gated b00_sel. BRAM is authoritative so
-// whenever the override picks bram_q the value is correct; non-bank-$00 reads pick
-// sdram_data unchanged.
-wire b00_override = BANK00_FASTFIRE ? is_bank00_q : b00_sel;
-// SIMM-cap sentinel = $00 (NOT $FF). The $FF variant (build 4a7b171b) was HW-
-// FALSIFIED: it regressed Doom — the doom_loader reads a high-bank byte and got
-// $FF instead of the $00 that empty banks $F0-$FE actually hold after a fresh
-// doom.reu load, computed a bad pointer, and wedged striding through bank $FF
-// (control 41944346 reached Doom's bank-$2C engine; the $FF build did not).
-// $00 makes the cap TRANSPARENT to any reader that expects the real (zero) content
-// of the empty high banks, while still terminating a write-then-read RAM-size probe
-// (SynthMark64 writes ramp Y, reads back $00 != Y at Y=1) -> still 240 banks.
-wire [7:0] sdram_data_eff = is_capped_q              ? 8'h00
-                          : (BANK00_BRAM & b00_override) ? bram_q
-                          : sdram_data;
-
 sdram_pm sdram
 (
 	.sd_addr(SDRAM_A),
@@ -1269,10 +1082,10 @@ sdram_pm sdram
 	// flow through cartridge passthrough (cart_we = ram_we and cart_wrdata =
 	// c64_data_out when no romL/romH override), so SCPU writes land at the
 	// SuperRAM address and SCPU reads return sdram_data unchanged.
-	.addr( sdram_eff_addr ),
-	.ce  ( sdram_eff_ce   ),
-	.we  ( sdram_eff_we   ),
-	.din ( sdram_eff_din  ),
+	.addr( io_cycle ? (cart_mem_req ? cart_addr   : io_cycle_addr ) : ext_cycle ? reu_ram_addr : scpu_sdram_addr ),
+	.ce  ( io_cycle ? (cart_mem_req ? cart_ce     : io_cycle_ce   ) : ext_cycle ? reu_ram_ce   : cart_ce         ),
+	.we  ( io_cycle ? (cart_mem_req ? cart_we     : io_cycle_we   ) : ext_cycle ? reu_ram_we   : cart_we         ),
+	.din ( io_cycle ? (cart_mem_req ? cart_wrdata : io_cycle_data ) : ext_cycle ? reu_ram_dout : cart_wrdata     ),
 	.dout( sdram_data ),
 	.ready( sdram_ready ),
 	.data_valid( sdram_data_valid )
@@ -1382,18 +1195,6 @@ wire  [7:0] scpu_dbg_trace_op1;
 wire  [7:0] scpu_dbg_trace_op2;
 wire  [7:0] scpu_dbg_trace_op3;
 wire        scpu_dbg_trace_frozen;
-wire [23:0] scpu_dbg_trace_pc4;
-wire [23:0] scpu_dbg_trace_pc5;
-wire  [7:0] scpu_dbg_trace_op4;
-wire  [7:0] scpu_dbg_trace_op5;
-wire [23:0] scpu_dbg_scr_write_pc;
-wire  [7:0] scpu_dbg_scr_write_count;
-wire [23:0] scpu_dbg_trace_pc6;
-wire [23:0] scpu_dbg_trace_pc7;
-wire  [7:0] scpu_dbg_trace_op6;
-wire  [7:0] scpu_dbg_trace_op7;
-wire [15:0] scpu_dbg_scr_write_jsr_a;
-wire [15:0] scpu_dbg_scr_write_jsr_b;
 // v254: JSR ring (lower-16-bit PCs of last 4 JSR/JSL fetches)
 wire [15:0] scpu_dbg_jsr_pc_t0;
 wire [15:0] scpu_dbg_jsr_pc_t1;
@@ -1409,166 +1210,11 @@ wire  [7:0] scpu_dbg_mem_0315;
 wire  [7:0] scpu_dbg_mem_00;
 wire  [7:0] scpu_dbg_mem_01;
 wire [23:0] scpu_dbg_op_count;
-wire  [7:0] scpu_dbg_cur_op;
-wire  [7:0] scpu_dbg_wloop_lda_lo;
-wire  [7:0] scpu_dbg_wloop_lda_hi;
-wire  [7:0] scpu_dbg_wloop_sbc_lo;
-wire  [7:0] scpu_dbg_wloop_sbc_hi;
-wire  [7:0] scpu_dbg_wloop_ldx_lo;
-wire  [7:0] scpu_dbg_wloop_ldx_hi;
-wire  [7:0] scpu_dbg_wloop_val_2906;
-wire  [7:0] scpu_dbg_wloop_val_4903;
-wire  [7:0] scpu_dbg_wloop_val_f634;
-wire  [7:0] scpu_dbg_wloop_sta1_lo;
-wire  [7:0] scpu_dbg_wloop_sta1_hi;
-wire  [7:0] scpu_dbg_wloop_sta2_lo;
-wire  [7:0] scpu_dbg_wloop_sta2_hi;
-wire  [7:0] scpu_dbg_wloop_sta3_lo;
-wire  [7:0] scpu_dbg_wloop_sta3_hi;
-wire  [7:0] scpu_dbg_wloop_inc_lo;
-wire  [7:0] scpu_dbg_wloop_inc_hi;
-wire  [7:0] scpu_dbg_wloop_lda1_lo;
-wire  [7:0] scpu_dbg_wloop_lda1_hi;
-wire  [7:0] scpu_dbg_wloop_lda2_lo;
-wire  [7:0] scpu_dbg_wloop_lda2_hi;
-wire  [7:0] scpu_dbg_wloop_adc_lo;
-wire  [7:0] scpu_dbg_wloop_adc_hi;
-wire  [7:0] scpu_dbg_wloop_rb0;
-wire  [7:0] scpu_dbg_wloop_rb1;
-wire  [7:0] scpu_dbg_wloop_rb2;
-wire  [7:0] scpu_dbg_wloop_rb3;
-wire  [7:0] scpu_dbg_wloop_rb4;
-wire  [7:0] scpu_dbg_wloop_rb5;
-wire  [7:0] scpu_dbg_wloop_rb6;
-wire  [7:0] scpu_dbg_wloop_rb7;
-wire  [7:0] scpu_dbg_wloop_rb8;
-wire  [7:0] scpu_dbg_wloop_rb9;
-wire  [7:0] scpu_dbg_wloop_rb10;
-wire  [7:0] scpu_dbg_wloop_rb11;
-wire  [7:0] scpu_dbg_wloop_rb12;
-wire  [7:0] scpu_dbg_wloop_w2906_cnt;
-wire  [7:0] scpu_dbg_wloop_w2906_val;
-wire  [7:0] scpu_dbg_wloop_rb13;
-wire  [7:0] scpu_dbg_wloop_rb14;
-wire  [7:0] scpu_dbg_wloop_rb15;
-wire  [7:0] scpu_dbg_wloop_rb16;
-wire  [7:0] scpu_dbg_wloop_rb17;
-wire  [7:0] scpu_dbg_wloop_rb18;
-wire  [7:0] scpu_dbg_wloop_rb19;
-wire  [7:0] scpu_dbg_wloop_rb20;
-wire  [7:0] scpu_dbg_wloop_rb21;
-wire  [7:0] scpu_dbg_wloop_rb22;
-wire  [7:0] scpu_dbg_wloop_rb23;
-wire  [7:0] scpu_dbg_wloop_rb24;
-wire  [7:0] scpu_dbg_wloop_rb25;
-wire  [7:0] scpu_dbg_wloop_rb26;
-wire  [7:0] scpu_dbg_wloop_rb27;
-wire  [7:0] scpu_dbg_wloop_rb28;
-wire  [7:0] scpu_dbg_wloop_rb29;
-wire  [7:0] scpu_dbg_wloop_rb30;
-wire  [7:0] scpu_dbg_wloop_rb31;
-wire  [7:0] scpu_dbg_wloop_rb32;
-wire  [7:0] scpu_dbg_wloop_rb33;
-wire  [7:0] scpu_dbg_wloop_rb34;
-wire  [7:0] scpu_dbg_wloop_rb35;
-wire  [7:0] scpu_dbg_wloop_rb36;
-wire  [7:0] scpu_dbg_wloop_d292e;
-wire  [7:0] scpu_dbg_wloop_d2930;
-wire  [7:0] scpu_dbg_wloop_w292e_cnt;
-wire  [7:0] scpu_dbg_wloop_w292e_val;
-wire  [7:0] scpu_dbg_wloop_w2930_cnt;
-wire  [7:0] scpu_dbg_wloop_w2930_val;
-wire [23:0] scpu_dbg_wloop_w292e_pc;
-wire [23:0] scpu_dbg_wloop_w2930_pc;
-wire  [7:0] scpu_dbg_wloop_wb0;
-wire  [7:0] scpu_dbg_wloop_wb1;
-wire  [7:0] scpu_dbg_wloop_wb2;
-wire  [7:0] scpu_dbg_wloop_wb3;
-wire  [7:0] scpu_dbg_wloop_wb4;
-wire  [7:0] scpu_dbg_wloop_wb5;
-wire  [7:0] scpu_dbg_wloop_wb6;
-wire  [7:0] scpu_dbg_wloop_wb7;
-wire  [7:0] scpu_dbg_wloop_wb8;
-wire  [7:0] scpu_dbg_wloop_wb9;
-wire  [7:0] scpu_dbg_wloop_wb10;
-wire  [7:0] scpu_dbg_wloop_wb11;
-wire  [7:0] scpu_dbg_wloop_wb12;
-wire  [7:0] scpu_dbg_wloop_wb13;
-wire  [7:0] scpu_dbg_wloop_wb14;
-wire  [7:0] scpu_dbg_wloop_wb15;
-wire  [7:0] scpu_dbg_wloop_wb16;
-wire  [7:0] scpu_dbg_wloop_wb17;
-wire  [7:0] scpu_dbg_wloop_wb18;
-wire  [7:0] scpu_dbg_wloop_wb19;
-wire  [7:0] scpu_dbg_wloop_wb20;
-wire  [7:0] scpu_dbg_wloop_wb21;
-wire  [7:0] scpu_dbg_wloop_wb22;
-wire  [7:0] scpu_dbg_wloop_wb23;
-wire  [7:0] scpu_dbg_wloop_wb24;
-wire  [7:0] scpu_dbg_wloop_wb25;
-wire  [7:0] scpu_dbg_wloop_wb26;
-wire  [7:0] scpu_dbg_wloop_wb27;
-wire  [7:0] scpu_dbg_wloop_wb28;
-wire  [7:0] scpu_dbg_wloop_wb29;
-wire  [7:0] scpu_dbg_wloop_wb30;
-wire  [7:0] scpu_dbg_wloop_wb31;
-wire  [7:0] scpu_dbg_wloop_wb32;
-wire  [7:0] scpu_dbg_wloop_wb33;
-wire  [7:0] scpu_dbg_s89_cnt;
-wire  [7:0] scpu_dbg_s89_addr0_lo;
-wire  [7:0] scpu_dbg_s89_addr0_hi;
-wire  [7:0] scpu_dbg_s89_val0;
-wire  [7:0] scpu_dbg_s89_pc0_lo;
-wire  [7:0] scpu_dbg_s89_pc0_hi;
-wire  [7:0] scpu_dbg_s89_pc0_bk;
-wire  [7:0] scpu_dbg_s89_addrL_lo;
-wire  [7:0] scpu_dbg_s89_addrL_hi;
-wire  [7:0] scpu_dbg_s89_valL;
-wire  [7:0] scpu_dbg_s80005c_cnt;
-wire  [7:0] scpu_dbg_s80005c_p0;
-wire  [7:0] scpu_dbg_s80005c_pc1_lo;
-wire  [7:0] scpu_dbg_s80005c_pc1_hi;
-wire  [7:0] scpu_dbg_s80005c_pc2_lo;
-wire  [7:0] scpu_dbg_s80005c_pc2_hi;
-wire  [7:0] scpu_dbg_s0800_cnt;
-wire  [7:0] scpu_dbg_s0800_val;
-wire  [7:0] scpu_dbg_s0800_pc_lo;
-wire  [7:0] scpu_dbg_s0800_pc_hi;
-wire  [7:0] scpu_dbg_s0800_pc_bk;
-wire  [7:0] scpu_dbg_s0800r_e0v;
-wire  [7:0] scpu_dbg_s0800r_e0p;
-wire  [7:0] scpu_dbg_s0800r_e1v;
-wire  [7:0] scpu_dbg_s0800r_e1p;
-wire  [7:0] scpu_dbg_s0800r_e2v;
-wire  [7:0] scpu_dbg_s0800r_e2p;
-wire  [7:0] scpu_dbg_s0800r_e3v;
-wire  [7:0] scpu_dbg_s0800r_e3p;
-wire  [7:0] scpu_dbg_s28da_cnt;
-wire  [7:0] scpu_dbg_s28da_val;
-wire  [7:0] scpu_dbg_s28da_pc_lo;
-wire  [7:0] scpu_dbg_s28da_pc_hi;
-wire  [7:0] scpu_dbg_s28da_pc_bk;
-wire  [7:0] scpu_dbg_s390f_cnt;
-wire  [7:0] scpu_dbg_s390f_val;
-wire  [7:0] scpu_dbg_s390f_pc_lo;
-wire  [7:0] scpu_dbg_s390f_pc_hi;
-wire  [7:0] scpu_dbg_s390f_pc_bk;
-wire  [7:0] scpu_dbg_s3527_cnt;
-wire  [7:0] scpu_dbg_s3527_val;
-wire  [7:0] scpu_dbg_s3527_pc_lo;
-wire  [7:0] scpu_dbg_s3527_pc_hi;
-wire  [7:0] scpu_dbg_s3527_pc_bk;
 wire        scpu_dbg_scpu_iclr;
 wire [15:0] scpu_dbg_irq_vec_count;
 wire  [7:0] scpu_dbg_min_p;
 wire [15:0] scpu_dbg_rti_count;
 wire [15:0] scpu_dbg_nmi_vec_count;
-wire [15:0] scpu_dbg_call_depth;
-wire [3:0] scpu_dbg_call_depth_maxabs;
-wire [15:0] scpu_dbg_vecfetch_addr;
-wire [7:0] scpu_dbg_jmlvec_hi;
-wire [7:0] scpu_dbg_jmlvec_bank;
-wire [7:0] scpu_dbg_last_07b9;
 wire [15:0] scpu_dbg_d019_wr_count;
 wire [15:0] scpu_dbg_dc0d_rd_count;
 wire [15:0] scpu_dbg_irq_fall_count;
@@ -1731,12 +1377,6 @@ wire  [7:0] scpu_dbg_brk_vec_hi;      // v309 doom wedge: native BRK vec hi
 wire  [7:0] scpu_dbg_mem_1d02;        // v341 doom bitmap probe: $00:$1D02 last R/W
 wire  [7:0] scpu_dbg_mem_1d04;        // v341 doom bitmap probe: $00:$1D04 last R/W
 wire  [7:0] scpu_dbg_vic_di_or;       // v346 per-frame sticky OR of vicDi
-// more-turbo iter-4d (2026-05-30): read-only cpu_cache hit-rate observer.
-// HR = HITs in last completed 256-cacheable-read window (sat 255; HR/2.56 = %).
-// HW = window-completion counter (wraps; advances => observer sees read traffic).
-// Both are clk32-domain (no CDC sync needed for the formatter).
-wire  [7:0] scpu_dbg_cache_hr;
-wire  [7:0] scpu_dbg_cache_hw;
 
 // Milestone B (2026-05-25): bridge-internal UART probes per
 // docs/milestone_b_bridge_probe_design.md §B. These come out of
@@ -1816,23 +1456,6 @@ reg       vsync_prev_for_bmcount = 1'b0;
 `ifdef DBG_OVERLAY
 dbg_pool_t dbg_pool;
 
-// 2026-05-28: live IEC line states for the 1MHz LOAD"*",8,1 wedge probe.
-// drive_iec_data bit (3) is the decisive one: if it reads 1 (drive released
-// DATA) while the C64 spins at $ED5A, the 65816's $DD00 read is stale; if 0
-// (drive holding DATA), it's a write-sequence / drive-side stall.
-assign dbg_pool.iec_lines = {3'b000, drive_iec_clk, drive_iec_data,
-                             c64_iec_atn, c64_iec_clk, c64_iec_data};
-
-// 12th pass (2026-08-27): Wolf3D bank-28 freeze cross-requester race counter
-// (bank00_mem always-block, near sdram_eff_addr/is_bank00 above).
-assign dbg_pool.vic_race_hits = vic_race_hits;
-
-// more-turbo iter-4d (2026-05-30): read-only cpu_cache hit-rate observer.
-// Both bytes are clk32-domain registered counters from fpga64_sid_iec; the
-// formatter latches them at vblank, so no extra CDC sync is required.
-assign dbg_pool.cache_hr = scpu_dbg_cache_hr;
-assign dbg_pool.cache_hw = scpu_dbg_cache_hw;
-
 `ifdef DBG_CAP_REU
 cap_reu u_cap_reu (
 	.clk              (clk_sys),
@@ -1889,18 +1512,6 @@ cap_vic_wr u_cap_vic_wr (
 	.in_trace_op2     (scpu_dbg_trace_op2),
 	.in_trace_op3     (scpu_dbg_trace_op3),
 	.in_trace_frozen  (scpu_dbg_trace_frozen),
-	.in_trace_pc4     (scpu_dbg_trace_pc4),
-	.in_trace_pc5     (scpu_dbg_trace_pc5),
-	.in_trace_op4     (scpu_dbg_trace_op4),
-	.in_trace_op5     (scpu_dbg_trace_op5),
-	.in_scr_write_pc     (scpu_dbg_scr_write_pc),
-	.in_scr_write_count  (scpu_dbg_scr_write_count),
-	.in_trace_pc6     (scpu_dbg_trace_pc6),
-	.in_trace_pc7     (scpu_dbg_trace_pc7),
-	.in_trace_op6     (scpu_dbg_trace_op6),
-	.in_trace_op7     (scpu_dbg_trace_op7),
-	.in_scr_write_jsr_a (scpu_dbg_scr_write_jsr_a),
-	.in_scr_write_jsr_b (scpu_dbg_scr_write_jsr_b),
 	.in_jsr_pc_t0     (scpu_dbg_jsr_pc_t0),
 	.in_jsr_pc_t1     (scpu_dbg_jsr_pc_t1),
 	.in_jsr_pc_t2     (scpu_dbg_jsr_pc_t2),
@@ -1914,155 +1525,6 @@ cap_vic_wr u_cap_vic_wr (
 	.in_mem_00        (scpu_dbg_mem_00),
 	.in_mem_01        (scpu_dbg_mem_01),
 	.in_op_count      (scpu_dbg_op_count),
-	.in_cur_op        (scpu_dbg_cur_op),
-	.in_wloop_lda_lo  (scpu_dbg_wloop_lda_lo),
-	.in_wloop_lda_hi  (scpu_dbg_wloop_lda_hi),
-	.in_wloop_sbc_lo  (scpu_dbg_wloop_sbc_lo),
-	.in_wloop_sbc_hi  (scpu_dbg_wloop_sbc_hi),
-	.in_wloop_ldx_lo  (scpu_dbg_wloop_ldx_lo),
-	.in_wloop_ldx_hi  (scpu_dbg_wloop_ldx_hi),
-	.in_wloop_val_2906 (scpu_dbg_wloop_val_2906),
-	.in_wloop_val_4903 (scpu_dbg_wloop_val_4903),
-	.in_wloop_val_f634 (scpu_dbg_wloop_val_f634),
-	.in_wloop_sta1_lo (scpu_dbg_wloop_sta1_lo),
-	.in_wloop_sta1_hi (scpu_dbg_wloop_sta1_hi),
-	.in_wloop_sta2_lo (scpu_dbg_wloop_sta2_lo),
-	.in_wloop_sta2_hi (scpu_dbg_wloop_sta2_hi),
-	.in_wloop_sta3_lo (scpu_dbg_wloop_sta3_lo),
-	.in_wloop_sta3_hi (scpu_dbg_wloop_sta3_hi),
-	.in_wloop_inc_lo  (scpu_dbg_wloop_inc_lo),
-	.in_wloop_inc_hi  (scpu_dbg_wloop_inc_hi),
-	.in_wloop_lda1_lo (scpu_dbg_wloop_lda1_lo),
-	.in_wloop_lda1_hi (scpu_dbg_wloop_lda1_hi),
-	.in_wloop_lda2_lo (scpu_dbg_wloop_lda2_lo),
-	.in_wloop_lda2_hi (scpu_dbg_wloop_lda2_hi),
-	.in_wloop_adc_lo  (scpu_dbg_wloop_adc_lo),
-	.in_wloop_adc_hi  (scpu_dbg_wloop_adc_hi),
-	.in_wloop_rb0     (scpu_dbg_wloop_rb0),
-	.in_wloop_rb1     (scpu_dbg_wloop_rb1),
-	.in_wloop_rb2     (scpu_dbg_wloop_rb2),
-	.in_wloop_rb3     (scpu_dbg_wloop_rb3),
-	.in_wloop_rb4     (scpu_dbg_wloop_rb4),
-	.in_wloop_rb5     (scpu_dbg_wloop_rb5),
-	.in_wloop_rb6     (scpu_dbg_wloop_rb6),
-	.in_wloop_rb7     (scpu_dbg_wloop_rb7),
-	.in_wloop_rb8     (scpu_dbg_wloop_rb8),
-	.in_wloop_rb9     (scpu_dbg_wloop_rb9),
-	.in_wloop_rb10    (scpu_dbg_wloop_rb10),
-	.in_wloop_rb11    (scpu_dbg_wloop_rb11),
-	.in_wloop_rb12    (scpu_dbg_wloop_rb12),
-	.in_wloop_w2906_cnt (scpu_dbg_wloop_w2906_cnt),
-	.in_wloop_w2906_val (scpu_dbg_wloop_w2906_val),
-	.in_wloop_rb13    (scpu_dbg_wloop_rb13),
-	.in_wloop_rb14    (scpu_dbg_wloop_rb14),
-	.in_wloop_rb15    (scpu_dbg_wloop_rb15),
-	.in_wloop_rb16    (scpu_dbg_wloop_rb16),
-	.in_wloop_rb17    (scpu_dbg_wloop_rb17),
-	.in_wloop_rb18    (scpu_dbg_wloop_rb18),
-	.in_wloop_rb19    (scpu_dbg_wloop_rb19),
-	.in_wloop_rb20    (scpu_dbg_wloop_rb20),
-	.in_wloop_rb21    (scpu_dbg_wloop_rb21),
-	.in_wloop_rb22    (scpu_dbg_wloop_rb22),
-	.in_wloop_rb23    (scpu_dbg_wloop_rb23),
-	.in_wloop_rb24    (scpu_dbg_wloop_rb24),
-	.in_wloop_rb25    (scpu_dbg_wloop_rb25),
-	.in_wloop_rb26    (scpu_dbg_wloop_rb26),
-	.in_wloop_rb27    (scpu_dbg_wloop_rb27),
-	.in_wloop_rb28    (scpu_dbg_wloop_rb28),
-	.in_wloop_rb29    (scpu_dbg_wloop_rb29),
-	.in_wloop_rb30    (scpu_dbg_wloop_rb30),
-	.in_wloop_rb31    (scpu_dbg_wloop_rb31),
-	.in_wloop_rb32    (scpu_dbg_wloop_rb32),
-	.in_wloop_rb33    (scpu_dbg_wloop_rb33),
-	.in_wloop_rb34    (scpu_dbg_wloop_rb34),
-	.in_wloop_rb35    (scpu_dbg_wloop_rb35),
-	.in_wloop_rb36    (scpu_dbg_wloop_rb36),
-	.in_wloop_d292e   (scpu_dbg_wloop_d292e),
-	.in_wloop_d2930   (scpu_dbg_wloop_d2930),
-	.in_wloop_w292e_cnt (scpu_dbg_wloop_w292e_cnt),
-	.in_wloop_w292e_val (scpu_dbg_wloop_w292e_val),
-	.in_wloop_w2930_cnt (scpu_dbg_wloop_w2930_cnt),
-	.in_wloop_w2930_val (scpu_dbg_wloop_w2930_val),
-	.in_wloop_w292e_pc (scpu_dbg_wloop_w292e_pc),
-	.in_wloop_w2930_pc (scpu_dbg_wloop_w2930_pc),
-	.in_wloop_wb0  (scpu_dbg_wloop_wb0),
-	.in_wloop_wb1  (scpu_dbg_wloop_wb1),
-	.in_wloop_wb2  (scpu_dbg_wloop_wb2),
-	.in_wloop_wb3  (scpu_dbg_wloop_wb3),
-	.in_wloop_wb4  (scpu_dbg_wloop_wb4),
-	.in_wloop_wb5  (scpu_dbg_wloop_wb5),
-	.in_wloop_wb6  (scpu_dbg_wloop_wb6),
-	.in_wloop_wb7  (scpu_dbg_wloop_wb7),
-	.in_wloop_wb8  (scpu_dbg_wloop_wb8),
-	.in_wloop_wb9  (scpu_dbg_wloop_wb9),
-	.in_wloop_wb10 (scpu_dbg_wloop_wb10),
-	.in_wloop_wb11 (scpu_dbg_wloop_wb11),
-	.in_wloop_wb12 (scpu_dbg_wloop_wb12),
-	.in_wloop_wb13 (scpu_dbg_wloop_wb13),
-	.in_wloop_wb14 (scpu_dbg_wloop_wb14),
-	.in_wloop_wb15 (scpu_dbg_wloop_wb15),
-	.in_wloop_wb16 (scpu_dbg_wloop_wb16),
-	.in_wloop_wb17 (scpu_dbg_wloop_wb17),
-	.in_wloop_wb18 (scpu_dbg_wloop_wb18),
-	.in_wloop_wb19 (scpu_dbg_wloop_wb19),
-	.in_wloop_wb20 (scpu_dbg_wloop_wb20),
-	.in_wloop_wb21 (scpu_dbg_wloop_wb21),
-	.in_wloop_wb22 (scpu_dbg_wloop_wb22),
-	.in_wloop_wb23 (scpu_dbg_wloop_wb23),
-	.in_wloop_wb24 (scpu_dbg_wloop_wb24),
-	.in_wloop_wb25 (scpu_dbg_wloop_wb25),
-	.in_wloop_wb26 (scpu_dbg_wloop_wb26),
-	.in_wloop_wb27 (scpu_dbg_wloop_wb27),
-	.in_wloop_wb28 (scpu_dbg_wloop_wb28),
-	.in_wloop_wb29 (scpu_dbg_wloop_wb29),
-	.in_wloop_wb30 (scpu_dbg_wloop_wb30),
-	.in_wloop_wb31 (scpu_dbg_wloop_wb31),
-	.in_wloop_wb32 (scpu_dbg_wloop_wb32),
-	.in_wloop_wb33 (scpu_dbg_wloop_wb33),
-	.in_s89_cnt      (scpu_dbg_s89_cnt),
-	.in_s89_addr0_lo (scpu_dbg_s89_addr0_lo),
-	.in_s89_addr0_hi (scpu_dbg_s89_addr0_hi),
-	.in_s89_val0     (scpu_dbg_s89_val0),
-	.in_s89_pc0_lo   (scpu_dbg_s89_pc0_lo),
-	.in_s89_pc0_hi   (scpu_dbg_s89_pc0_hi),
-	.in_s89_pc0_bk   (scpu_dbg_s89_pc0_bk),
-	.in_s89_addrL_lo (scpu_dbg_s89_addrL_lo),
-	.in_s89_addrL_hi (scpu_dbg_s89_addrL_hi),
-	.in_s89_valL     (scpu_dbg_s89_valL),
-	.in_s80005c_cnt  (scpu_dbg_s80005c_cnt),
-	.in_s80005c_p0       (scpu_dbg_s80005c_p0),
-	.in_s80005c_pc1_lo   (scpu_dbg_s80005c_pc1_lo),
-	.in_s80005c_pc1_hi   (scpu_dbg_s80005c_pc1_hi),
-	.in_s80005c_pc2_lo   (scpu_dbg_s80005c_pc2_lo),
-	.in_s80005c_pc2_hi   (scpu_dbg_s80005c_pc2_hi),
-	.in_s0800_cnt   (scpu_dbg_s0800_cnt),
-	.in_s0800_val   (scpu_dbg_s0800_val),
-	.in_s0800_pc_lo (scpu_dbg_s0800_pc_lo),
-	.in_s0800_pc_hi (scpu_dbg_s0800_pc_hi),
-	.in_s0800_pc_bk (scpu_dbg_s0800_pc_bk),
-	.in_s0800r_e0v  (scpu_dbg_s0800r_e0v),
-	.in_s0800r_e0p  (scpu_dbg_s0800r_e0p),
-	.in_s0800r_e1v  (scpu_dbg_s0800r_e1v),
-	.in_s0800r_e1p  (scpu_dbg_s0800r_e1p),
-	.in_s0800r_e2v  (scpu_dbg_s0800r_e2v),
-	.in_s0800r_e2p  (scpu_dbg_s0800r_e2p),
-	.in_s0800r_e3v  (scpu_dbg_s0800r_e3v),
-	.in_s0800r_e3p  (scpu_dbg_s0800r_e3p),
-	.in_s28da_cnt   (scpu_dbg_s28da_cnt),
-	.in_s28da_val   (scpu_dbg_s28da_val),
-	.in_s28da_pc_lo (scpu_dbg_s28da_pc_lo),
-	.in_s28da_pc_hi (scpu_dbg_s28da_pc_hi),
-	.in_s28da_pc_bk (scpu_dbg_s28da_pc_bk),
-	.in_s390f_cnt   (scpu_dbg_s390f_cnt),
-	.in_s390f_val   (scpu_dbg_s390f_val),
-	.in_s390f_pc_lo (scpu_dbg_s390f_pc_lo),
-	.in_s390f_pc_hi (scpu_dbg_s390f_pc_hi),
-	.in_s390f_pc_bk (scpu_dbg_s390f_pc_bk),
-	.in_s3527_cnt   (scpu_dbg_s3527_cnt),
-	.in_s3527_val   (scpu_dbg_s3527_val),
-	.in_s3527_pc_lo (scpu_dbg_s3527_pc_lo),
-	.in_s3527_pc_hi (scpu_dbg_s3527_pc_hi),
-	.in_s3527_pc_bk (scpu_dbg_s3527_pc_bk),
 	.o_d018        (dbg_pool.vic_d018),
 	.o_d016        (dbg_pool.vic_d016),
 	.o_dd00        (dbg_pool.vic_dd00),
@@ -2092,18 +1554,6 @@ cap_vic_wr u_cap_vic_wr (
 	.o_trace_op2      (dbg_pool.trace_op2),
 	.o_trace_op3      (dbg_pool.trace_op3),
 	.o_trace_frozen   (dbg_pool.trace_frozen),
-	.o_trace_pc4      (dbg_pool.trace_pc4),
-	.o_trace_pc5      (dbg_pool.trace_pc5),
-	.o_trace_op4      (dbg_pool.trace_op4),
-	.o_trace_op5      (dbg_pool.trace_op5),
-	.o_scr_write_pc      (dbg_pool.scr_write_pc),
-	.o_scr_write_count   (dbg_pool.scr_write_count),
-	.o_trace_pc6      (dbg_pool.trace_pc6),
-	.o_trace_pc7      (dbg_pool.trace_pc7),
-	.o_trace_op6      (dbg_pool.trace_op6),
-	.o_trace_op7      (dbg_pool.trace_op7),
-	.o_scr_write_jsr_a (dbg_pool.scr_write_jsr_a),
-	.o_scr_write_jsr_b (dbg_pool.scr_write_jsr_b),
 	.o_jsr_pc_t0      (dbg_pool.jsr_pc_t0),
 	.o_jsr_pc_t1      (dbg_pool.jsr_pc_t1),
 	.o_jsr_pc_t2      (dbg_pool.jsr_pc_t2),
@@ -2116,156 +1566,7 @@ cap_vic_wr u_cap_vic_wr (
 	.o_mem_0315       (dbg_pool.mem_0315),
 	.o_mem_00         (dbg_pool.mem_00),
 	.o_mem_01         (dbg_pool.mem_01),
-	.o_op_count       (dbg_pool.op_count),
-	.o_cur_op         (dbg_pool.cur_op),
-	.o_wloop_lda_lo   (dbg_pool.wloop_lda_lo),
-	.o_wloop_lda_hi   (dbg_pool.wloop_lda_hi),
-	.o_wloop_sbc_lo   (dbg_pool.wloop_sbc_lo),
-	.o_wloop_sbc_hi   (dbg_pool.wloop_sbc_hi),
-	.o_wloop_ldx_lo   (dbg_pool.wloop_ldx_lo),
-	.o_wloop_ldx_hi   (dbg_pool.wloop_ldx_hi),
-	.o_wloop_val_2906 (dbg_pool.wloop_val_2906),
-	.o_wloop_val_4903 (dbg_pool.wloop_val_4903),
-	.o_wloop_val_f634 (dbg_pool.wloop_val_f634),
-	.o_wloop_sta1_lo  (dbg_pool.wloop_sta1_lo),
-	.o_wloop_sta1_hi  (dbg_pool.wloop_sta1_hi),
-	.o_wloop_sta2_lo  (dbg_pool.wloop_sta2_lo),
-	.o_wloop_sta2_hi  (dbg_pool.wloop_sta2_hi),
-	.o_wloop_sta3_lo  (dbg_pool.wloop_sta3_lo),
-	.o_wloop_sta3_hi  (dbg_pool.wloop_sta3_hi),
-	.o_wloop_inc_lo   (dbg_pool.wloop_inc_lo),
-	.o_wloop_inc_hi   (dbg_pool.wloop_inc_hi),
-	.o_wloop_lda1_lo  (dbg_pool.wloop_lda1_lo),
-	.o_wloop_lda1_hi  (dbg_pool.wloop_lda1_hi),
-	.o_wloop_lda2_lo  (dbg_pool.wloop_lda2_lo),
-	.o_wloop_lda2_hi  (dbg_pool.wloop_lda2_hi),
-	.o_wloop_adc_lo   (dbg_pool.wloop_adc_lo),
-	.o_wloop_adc_hi   (dbg_pool.wloop_adc_hi),
-	.o_wloop_rb0      (dbg_pool.wloop_rb0),
-	.o_wloop_rb1      (dbg_pool.wloop_rb1),
-	.o_wloop_rb2      (dbg_pool.wloop_rb2),
-	.o_wloop_rb3      (dbg_pool.wloop_rb3),
-	.o_wloop_rb4      (dbg_pool.wloop_rb4),
-	.o_wloop_rb5      (dbg_pool.wloop_rb5),
-	.o_wloop_rb6      (dbg_pool.wloop_rb6),
-	.o_wloop_rb7      (dbg_pool.wloop_rb7),
-	.o_wloop_rb8      (dbg_pool.wloop_rb8),
-	.o_wloop_rb9      (dbg_pool.wloop_rb9),
-	.o_wloop_rb10     (dbg_pool.wloop_rb10),
-	.o_wloop_rb11     (dbg_pool.wloop_rb11),
-	.o_wloop_rb12     (dbg_pool.wloop_rb12),
-	.o_wloop_w2906_cnt (dbg_pool.wloop_w2906_cnt),
-	.o_wloop_w2906_val (dbg_pool.wloop_w2906_val),
-	.o_wloop_rb13     (dbg_pool.wloop_rb13),
-	.o_wloop_rb14     (dbg_pool.wloop_rb14),
-	.o_wloop_rb15     (dbg_pool.wloop_rb15),
-	.o_wloop_rb16     (dbg_pool.wloop_rb16),
-	.o_wloop_rb17     (dbg_pool.wloop_rb17),
-	.o_wloop_rb18     (dbg_pool.wloop_rb18),
-	.o_wloop_rb19     (dbg_pool.wloop_rb19),
-	.o_wloop_rb20     (dbg_pool.wloop_rb20),
-	.o_wloop_rb21     (dbg_pool.wloop_rb21),
-	.o_wloop_rb22     (dbg_pool.wloop_rb22),
-	.o_wloop_rb23     (dbg_pool.wloop_rb23),
-	.o_wloop_rb24     (dbg_pool.wloop_rb24),
-	.o_wloop_rb25     (dbg_pool.wloop_rb25),
-	.o_wloop_rb26     (dbg_pool.wloop_rb26),
-	.o_wloop_rb27     (dbg_pool.wloop_rb27),
-	.o_wloop_rb28     (dbg_pool.wloop_rb28),
-	.o_wloop_rb29     (dbg_pool.wloop_rb29),
-	.o_wloop_rb30     (dbg_pool.wloop_rb30),
-	.o_wloop_rb31     (dbg_pool.wloop_rb31),
-	.o_wloop_rb32     (dbg_pool.wloop_rb32),
-	.o_wloop_rb33     (dbg_pool.wloop_rb33),
-	.o_wloop_rb34     (dbg_pool.wloop_rb34),
-	.o_wloop_rb35     (dbg_pool.wloop_rb35),
-	.o_wloop_rb36     (dbg_pool.wloop_rb36),
-	.o_wloop_d292e    (dbg_pool.wloop_d292e),
-	.o_wloop_d2930    (dbg_pool.wloop_d2930),
-	.o_wloop_w292e_cnt (dbg_pool.wloop_w292e_cnt),
-	.o_wloop_w292e_val (dbg_pool.wloop_w292e_val),
-	.o_wloop_w2930_cnt (dbg_pool.wloop_w2930_cnt),
-	.o_wloop_w2930_val (dbg_pool.wloop_w2930_val),
-	.o_wloop_w292e_pc (dbg_pool.wloop_w292e_pc),
-	.o_wloop_w2930_pc (dbg_pool.wloop_w2930_pc),
-	.o_wloop_wb0  (dbg_pool.wloop_wb0),
-	.o_wloop_wb1  (dbg_pool.wloop_wb1),
-	.o_wloop_wb2  (dbg_pool.wloop_wb2),
-	.o_wloop_wb3  (dbg_pool.wloop_wb3),
-	.o_wloop_wb4  (dbg_pool.wloop_wb4),
-	.o_wloop_wb5  (dbg_pool.wloop_wb5),
-	.o_wloop_wb6  (dbg_pool.wloop_wb6),
-	.o_wloop_wb7  (dbg_pool.wloop_wb7),
-	.o_wloop_wb8  (dbg_pool.wloop_wb8),
-	.o_wloop_wb9  (dbg_pool.wloop_wb9),
-	.o_wloop_wb10 (dbg_pool.wloop_wb10),
-	.o_wloop_wb11 (dbg_pool.wloop_wb11),
-	.o_wloop_wb12 (dbg_pool.wloop_wb12),
-	.o_wloop_wb13 (dbg_pool.wloop_wb13),
-	.o_wloop_wb14 (dbg_pool.wloop_wb14),
-	.o_wloop_wb15 (dbg_pool.wloop_wb15),
-	.o_wloop_wb16 (dbg_pool.wloop_wb16),
-	.o_wloop_wb17 (dbg_pool.wloop_wb17),
-	.o_wloop_wb18 (dbg_pool.wloop_wb18),
-	.o_wloop_wb19 (dbg_pool.wloop_wb19),
-	.o_wloop_wb20 (dbg_pool.wloop_wb20),
-	.o_wloop_wb21 (dbg_pool.wloop_wb21),
-	.o_wloop_wb22 (dbg_pool.wloop_wb22),
-	.o_wloop_wb23 (dbg_pool.wloop_wb23),
-	.o_wloop_wb24 (dbg_pool.wloop_wb24),
-	.o_wloop_wb25 (dbg_pool.wloop_wb25),
-	.o_wloop_wb26 (dbg_pool.wloop_wb26),
-	.o_wloop_wb27 (dbg_pool.wloop_wb27),
-	.o_wloop_wb28 (dbg_pool.wloop_wb28),
-	.o_wloop_wb29 (dbg_pool.wloop_wb29),
-	.o_wloop_wb30 (dbg_pool.wloop_wb30),
-	.o_wloop_wb31 (dbg_pool.wloop_wb31),
-	.o_wloop_wb32 (dbg_pool.wloop_wb32),
-	.o_wloop_wb33 (dbg_pool.wloop_wb33),
-	.o_s89_cnt      (dbg_pool.s89_cnt),
-	.o_s89_addr0_lo (dbg_pool.s89_addr0_lo),
-	.o_s89_addr0_hi (dbg_pool.s89_addr0_hi),
-	.o_s89_val0     (dbg_pool.s89_val0),
-	.o_s89_pc0_lo   (dbg_pool.s89_pc0_lo),
-	.o_s89_pc0_hi   (dbg_pool.s89_pc0_hi),
-	.o_s89_pc0_bk   (dbg_pool.s89_pc0_bk),
-	.o_s89_addrL_lo (dbg_pool.s89_addrL_lo),
-	.o_s89_addrL_hi (dbg_pool.s89_addrL_hi),
-	.o_s89_valL     (dbg_pool.s89_valL),
-	.o_s80005c_cnt  (dbg_pool.s80005c_cnt),
-	.o_s80005c_p0       (dbg_pool.s80005c_p0),
-	.o_s80005c_pc1_lo   (dbg_pool.s80005c_pc1_lo),
-	.o_s80005c_pc1_hi   (dbg_pool.s80005c_pc1_hi),
-	.o_s80005c_pc2_lo   (dbg_pool.s80005c_pc2_lo),
-	.o_s80005c_pc2_hi   (dbg_pool.s80005c_pc2_hi),
-	.o_s0800_cnt   (dbg_pool.s0800_cnt),
-	.o_s0800_val   (dbg_pool.s0800_val),
-	.o_s0800_pc_lo (dbg_pool.s0800_pc_lo),
-	.o_s0800_pc_hi (dbg_pool.s0800_pc_hi),
-	.o_s0800_pc_bk (dbg_pool.s0800_pc_bk),
-	.o_s0800r_e0v  (dbg_pool.s0800r_e0v),
-	.o_s0800r_e0p  (dbg_pool.s0800r_e0p),
-	.o_s0800r_e1v  (dbg_pool.s0800r_e1v),
-	.o_s0800r_e1p  (dbg_pool.s0800r_e1p),
-	.o_s0800r_e2v  (dbg_pool.s0800r_e2v),
-	.o_s0800r_e2p  (dbg_pool.s0800r_e2p),
-	.o_s0800r_e3v  (dbg_pool.s0800r_e3v),
-	.o_s0800r_e3p  (dbg_pool.s0800r_e3p),
-	.o_s28da_cnt   (dbg_pool.s28da_cnt),
-	.o_s28da_val   (dbg_pool.s28da_val),
-	.o_s28da_pc_lo (dbg_pool.s28da_pc_lo),
-	.o_s28da_pc_hi (dbg_pool.s28da_pc_hi),
-	.o_s28da_pc_bk (dbg_pool.s28da_pc_bk),
-	.o_s390f_cnt   (dbg_pool.s390f_cnt),
-	.o_s390f_val   (dbg_pool.s390f_val),
-	.o_s390f_pc_lo (dbg_pool.s390f_pc_lo),
-	.o_s390f_pc_hi (dbg_pool.s390f_pc_hi),
-	.o_s390f_pc_bk (dbg_pool.s390f_pc_bk),
-	.o_s3527_cnt   (dbg_pool.s3527_cnt),
-	.o_s3527_val   (dbg_pool.s3527_val),
-	.o_s3527_pc_lo (dbg_pool.s3527_pc_lo),
-	.o_s3527_pc_hi (dbg_pool.s3527_pc_hi),
-	.o_s3527_pc_bk (dbg_pool.s3527_pc_bk)
+	.o_op_count       (dbg_pool.op_count)
 );
 `else
 assign dbg_pool.vic_d018         = '0;
@@ -2297,18 +1598,6 @@ assign dbg_pool.trace_op1        = '0;
 assign dbg_pool.trace_op2        = '0;
 assign dbg_pool.trace_op3        = '0;
 assign dbg_pool.trace_frozen     = '0;
-assign dbg_pool.trace_pc4        = '0;
-assign dbg_pool.trace_pc5        = '0;
-assign dbg_pool.trace_op4        = '0;
-assign dbg_pool.trace_op5        = '0;
-assign dbg_pool.scr_write_pc     = '0;
-assign dbg_pool.scr_write_count  = '0;
-assign dbg_pool.trace_pc6        = '0;
-assign dbg_pool.trace_pc7        = '0;
-assign dbg_pool.trace_op6        = '0;
-assign dbg_pool.trace_op7        = '0;
-assign dbg_pool.scr_write_jsr_a  = '0;
-assign dbg_pool.scr_write_jsr_b  = '0;
 assign dbg_pool.jsr_pc_t0        = '0;
 assign dbg_pool.jsr_pc_t1        = '0;
 assign dbg_pool.jsr_pc_t2        = '0;
@@ -2322,155 +1611,6 @@ assign dbg_pool.mem_0315         = '0;
 assign dbg_pool.mem_00           = '0;
 assign dbg_pool.mem_01           = '0;
 assign dbg_pool.op_count         = '0;
-assign dbg_pool.cur_op           = '0;
-assign dbg_pool.wloop_lda_lo     = '0;
-assign dbg_pool.wloop_lda_hi     = '0;
-assign dbg_pool.wloop_sbc_lo     = '0;
-assign dbg_pool.wloop_sbc_hi     = '0;
-assign dbg_pool.wloop_ldx_lo     = '0;
-assign dbg_pool.wloop_ldx_hi     = '0;
-assign dbg_pool.wloop_val_2906   = '0;
-assign dbg_pool.wloop_val_4903   = '0;
-assign dbg_pool.wloop_val_f634   = '0;
-assign dbg_pool.wloop_sta1_lo    = '0;
-assign dbg_pool.wloop_sta1_hi    = '0;
-assign dbg_pool.wloop_sta2_lo    = '0;
-assign dbg_pool.wloop_sta2_hi    = '0;
-assign dbg_pool.wloop_sta3_lo    = '0;
-assign dbg_pool.wloop_sta3_hi    = '0;
-assign dbg_pool.wloop_inc_lo     = '0;
-assign dbg_pool.wloop_inc_hi     = '0;
-assign dbg_pool.wloop_lda1_lo    = '0;
-assign dbg_pool.wloop_lda1_hi    = '0;
-assign dbg_pool.wloop_lda2_lo    = '0;
-assign dbg_pool.wloop_lda2_hi    = '0;
-assign dbg_pool.wloop_adc_lo     = '0;
-assign dbg_pool.wloop_adc_hi     = '0;
-assign dbg_pool.wloop_rb0        = '0;
-assign dbg_pool.wloop_rb1        = '0;
-assign dbg_pool.wloop_rb2        = '0;
-assign dbg_pool.wloop_rb3        = '0;
-assign dbg_pool.wloop_rb4        = '0;
-assign dbg_pool.wloop_rb5        = '0;
-assign dbg_pool.wloop_rb6        = '0;
-assign dbg_pool.wloop_rb7        = '0;
-assign dbg_pool.wloop_rb8        = '0;
-assign dbg_pool.wloop_rb9        = '0;
-assign dbg_pool.wloop_rb10       = '0;
-assign dbg_pool.wloop_rb11       = '0;
-assign dbg_pool.wloop_rb12       = '0;
-assign dbg_pool.wloop_w2906_cnt  = '0;
-assign dbg_pool.wloop_w2906_val  = '0;
-assign dbg_pool.wloop_rb13       = '0;
-assign dbg_pool.wloop_rb14       = '0;
-assign dbg_pool.wloop_rb15       = '0;
-assign dbg_pool.wloop_rb16       = '0;
-assign dbg_pool.wloop_rb17       = '0;
-assign dbg_pool.wloop_rb18       = '0;
-assign dbg_pool.wloop_rb19       = '0;
-assign dbg_pool.wloop_rb20       = '0;
-assign dbg_pool.wloop_rb21       = '0;
-assign dbg_pool.wloop_rb22       = '0;
-assign dbg_pool.wloop_rb23       = '0;
-assign dbg_pool.wloop_rb24       = '0;
-assign dbg_pool.wloop_rb25       = '0;
-assign dbg_pool.wloop_rb26       = '0;
-assign dbg_pool.wloop_rb27       = '0;
-assign dbg_pool.wloop_rb28       = '0;
-assign dbg_pool.wloop_rb29       = '0;
-assign dbg_pool.wloop_rb30       = '0;
-assign dbg_pool.wloop_rb31       = '0;
-assign dbg_pool.wloop_rb32       = '0;
-assign dbg_pool.wloop_rb33       = '0;
-assign dbg_pool.wloop_rb34       = '0;
-assign dbg_pool.wloop_rb35       = '0;
-assign dbg_pool.wloop_rb36       = '0;
-assign dbg_pool.wloop_d292e      = '0;
-assign dbg_pool.wloop_d2930      = '0;
-assign dbg_pool.wloop_w292e_cnt  = '0;
-assign dbg_pool.wloop_w292e_val  = '0;
-assign dbg_pool.wloop_w2930_cnt  = '0;
-assign dbg_pool.wloop_w2930_val  = '0;
-assign dbg_pool.wloop_w292e_pc   = '0;
-assign dbg_pool.wloop_w2930_pc   = '0;
-assign dbg_pool.wloop_wb0        = '0;
-assign dbg_pool.wloop_wb1        = '0;
-assign dbg_pool.wloop_wb2        = '0;
-assign dbg_pool.wloop_wb3        = '0;
-assign dbg_pool.wloop_wb4        = '0;
-assign dbg_pool.wloop_wb5        = '0;
-assign dbg_pool.wloop_wb6        = '0;
-assign dbg_pool.wloop_wb7        = '0;
-assign dbg_pool.wloop_wb8        = '0;
-assign dbg_pool.wloop_wb9        = '0;
-assign dbg_pool.wloop_wb10       = '0;
-assign dbg_pool.wloop_wb11       = '0;
-assign dbg_pool.wloop_wb12       = '0;
-assign dbg_pool.wloop_wb13       = '0;
-assign dbg_pool.wloop_wb14       = '0;
-assign dbg_pool.wloop_wb15       = '0;
-assign dbg_pool.wloop_wb16       = '0;
-assign dbg_pool.wloop_wb17       = '0;
-assign dbg_pool.wloop_wb18       = '0;
-assign dbg_pool.wloop_wb19       = '0;
-assign dbg_pool.wloop_wb20       = '0;
-assign dbg_pool.wloop_wb21       = '0;
-assign dbg_pool.wloop_wb22       = '0;
-assign dbg_pool.wloop_wb23       = '0;
-assign dbg_pool.wloop_wb24       = '0;
-assign dbg_pool.wloop_wb25       = '0;
-assign dbg_pool.wloop_wb26       = '0;
-assign dbg_pool.wloop_wb27       = '0;
-assign dbg_pool.wloop_wb28       = '0;
-assign dbg_pool.wloop_wb29       = '0;
-assign dbg_pool.wloop_wb30       = '0;
-assign dbg_pool.wloop_wb31       = '0;
-assign dbg_pool.wloop_wb32       = '0;
-assign dbg_pool.wloop_wb33       = '0;
-assign dbg_pool.s89_cnt          = '0;
-assign dbg_pool.s89_addr0_lo     = '0;
-assign dbg_pool.s89_addr0_hi     = '0;
-assign dbg_pool.s89_val0         = '0;
-assign dbg_pool.s89_pc0_lo       = '0;
-assign dbg_pool.s89_pc0_hi       = '0;
-assign dbg_pool.s89_pc0_bk       = '0;
-assign dbg_pool.s89_addrL_lo     = '0;
-assign dbg_pool.s89_addrL_hi     = '0;
-assign dbg_pool.s89_valL         = '0;
-assign dbg_pool.s80005c_cnt      = '0;
-assign dbg_pool.s80005c_p0       = '0;
-assign dbg_pool.s80005c_pc1_lo   = '0;
-assign dbg_pool.s80005c_pc1_hi   = '0;
-assign dbg_pool.s80005c_pc2_lo   = '0;
-assign dbg_pool.s80005c_pc2_hi   = '0;
-assign dbg_pool.s0800_cnt   = '0;
-assign dbg_pool.s0800_val   = '0;
-assign dbg_pool.s0800_pc_lo = '0;
-assign dbg_pool.s0800_pc_hi = '0;
-assign dbg_pool.s0800_pc_bk = '0;
-assign dbg_pool.s0800r_e0v   = '0;
-assign dbg_pool.s0800r_e0p   = '0;
-assign dbg_pool.s0800r_e1v   = '0;
-assign dbg_pool.s0800r_e1p   = '0;
-assign dbg_pool.s0800r_e2v   = '0;
-assign dbg_pool.s0800r_e2p   = '0;
-assign dbg_pool.s0800r_e3v   = '0;
-assign dbg_pool.s0800r_e3p   = '0;
-assign dbg_pool.s28da_cnt    = '0;
-assign dbg_pool.s28da_val    = '0;
-assign dbg_pool.s28da_pc_lo  = '0;
-assign dbg_pool.s28da_pc_hi  = '0;
-assign dbg_pool.s28da_pc_bk  = '0;
-assign dbg_pool.s390f_cnt    = '0;
-assign dbg_pool.s390f_val    = '0;
-assign dbg_pool.s390f_pc_lo  = '0;
-assign dbg_pool.s390f_pc_hi  = '0;
-assign dbg_pool.s390f_pc_bk  = '0;
-assign dbg_pool.s3527_cnt    = '0;
-assign dbg_pool.s3527_val    = '0;
-assign dbg_pool.s3527_pc_lo  = '0;
-assign dbg_pool.s3527_pc_hi  = '0;
-assign dbg_pool.s3527_pc_bk  = '0;
 `endif
 
 `ifdef DBG_CAP_CPU_STATE
@@ -2502,12 +1642,6 @@ assign dbg_pool.irq_vec_count  = scpu_dbg_irq_vec_count;
 assign dbg_pool.min_p          = scpu_dbg_min_p;
 assign dbg_pool.rti_count      = scpu_dbg_rti_count;
 assign dbg_pool.nmi_vec_count  = scpu_dbg_nmi_vec_count;
-assign dbg_pool.call_depth     = scpu_dbg_call_depth;
-assign dbg_pool.call_depth_maxabs = scpu_dbg_call_depth_maxabs;
-assign dbg_pool.vecfetch_addr  = scpu_dbg_vecfetch_addr;
-assign dbg_pool.jmlvec_hi      = scpu_dbg_jmlvec_hi;
-assign dbg_pool.jmlvec_bank    = scpu_dbg_jmlvec_bank;
-assign dbg_pool.last_07b9      = scpu_dbg_last_07b9;
 assign dbg_pool.d019_wr_count  = scpu_dbg_d019_wr_count;
 assign dbg_pool.dc0d_rd_count  = scpu_dbg_dc0d_rd_count;
 assign dbg_pool.irq_fall_count = scpu_dbg_irq_fall_count;
@@ -2796,7 +1930,7 @@ assign dbg_pool.frame_count = '0;
 `endif
 `endif // DBG_OVERLAY
 
-fpga64_sid_iec #(.SCPU_MCP_ACTIVE(MILESTONE_B ? 1'b1 : 1'b0)) fpga64
+fpga64_sid_iec fpga64
 (
 	.clk32(clk_sys),
 	.clk_cpu(clk_cpu),
@@ -2956,18 +2090,6 @@ fpga64_sid_iec #(.SCPU_MCP_ACTIVE(MILESTONE_B ? 1'b1 : 1'b0)) fpga64
 	.dbg_trace_op2        (scpu_dbg_trace_op2),
 	.dbg_trace_op3        (scpu_dbg_trace_op3),
 	.dbg_trace_frozen     (scpu_dbg_trace_frozen),
-	.dbg_trace_pc4        (scpu_dbg_trace_pc4),
-	.dbg_trace_pc5        (scpu_dbg_trace_pc5),
-	.dbg_trace_op4        (scpu_dbg_trace_op4),
-	.dbg_trace_op5        (scpu_dbg_trace_op5),
-	.dbg_scr_write_pc     (scpu_dbg_scr_write_pc),
-	.dbg_scr_write_count  (scpu_dbg_scr_write_count),
-	.dbg_trace_pc6        (scpu_dbg_trace_pc6),
-	.dbg_trace_pc7        (scpu_dbg_trace_pc7),
-	.dbg_trace_op6        (scpu_dbg_trace_op6),
-	.dbg_trace_op7        (scpu_dbg_trace_op7),
-	.dbg_scr_write_jsr_a  (scpu_dbg_scr_write_jsr_a),
-	.dbg_scr_write_jsr_b  (scpu_dbg_scr_write_jsr_b),
 	.dbg_jsr_pc_t0        (scpu_dbg_jsr_pc_t0),
 	.dbg_jsr_pc_t1        (scpu_dbg_jsr_pc_t1),
 	.dbg_jsr_pc_t2        (scpu_dbg_jsr_pc_t2),
@@ -2981,166 +2103,11 @@ fpga64_sid_iec #(.SCPU_MCP_ACTIVE(MILESTONE_B ? 1'b1 : 1'b0)) fpga64
 	.dbg_mem_00           (scpu_dbg_mem_00),
 	.dbg_mem_01           (scpu_dbg_mem_01),
 	.dbg_op_count         (scpu_dbg_op_count),
-	.dbg_cur_op           (scpu_dbg_cur_op),
-	.dbg_wloop_lda_lo     (scpu_dbg_wloop_lda_lo),
-	.dbg_wloop_lda_hi     (scpu_dbg_wloop_lda_hi),
-	.dbg_wloop_sbc_lo     (scpu_dbg_wloop_sbc_lo),
-	.dbg_wloop_sbc_hi     (scpu_dbg_wloop_sbc_hi),
-	.dbg_wloop_ldx_lo     (scpu_dbg_wloop_ldx_lo),
-	.dbg_wloop_ldx_hi     (scpu_dbg_wloop_ldx_hi),
-	.dbg_wloop_val_2906   (scpu_dbg_wloop_val_2906),
-	.dbg_wloop_val_4903   (scpu_dbg_wloop_val_4903),
-	.dbg_wloop_val_f634   (scpu_dbg_wloop_val_f634),
-	.dbg_wloop_sta1_lo    (scpu_dbg_wloop_sta1_lo),
-	.dbg_wloop_sta1_hi    (scpu_dbg_wloop_sta1_hi),
-	.dbg_wloop_sta2_lo    (scpu_dbg_wloop_sta2_lo),
-	.dbg_wloop_sta2_hi    (scpu_dbg_wloop_sta2_hi),
-	.dbg_wloop_sta3_lo    (scpu_dbg_wloop_sta3_lo),
-	.dbg_wloop_sta3_hi    (scpu_dbg_wloop_sta3_hi),
-	.dbg_wloop_inc_lo     (scpu_dbg_wloop_inc_lo),
-	.dbg_wloop_inc_hi     (scpu_dbg_wloop_inc_hi),
-	.dbg_wloop_lda1_lo    (scpu_dbg_wloop_lda1_lo),
-	.dbg_wloop_lda1_hi    (scpu_dbg_wloop_lda1_hi),
-	.dbg_wloop_lda2_lo    (scpu_dbg_wloop_lda2_lo),
-	.dbg_wloop_lda2_hi    (scpu_dbg_wloop_lda2_hi),
-	.dbg_wloop_adc_lo     (scpu_dbg_wloop_adc_lo),
-	.dbg_wloop_adc_hi     (scpu_dbg_wloop_adc_hi),
-	.dbg_wloop_rb0        (scpu_dbg_wloop_rb0),
-	.dbg_wloop_rb1        (scpu_dbg_wloop_rb1),
-	.dbg_wloop_rb2        (scpu_dbg_wloop_rb2),
-	.dbg_wloop_rb3        (scpu_dbg_wloop_rb3),
-	.dbg_wloop_rb4        (scpu_dbg_wloop_rb4),
-	.dbg_wloop_rb5        (scpu_dbg_wloop_rb5),
-	.dbg_wloop_rb6        (scpu_dbg_wloop_rb6),
-	.dbg_wloop_rb7        (scpu_dbg_wloop_rb7),
-	.dbg_wloop_rb8        (scpu_dbg_wloop_rb8),
-	.dbg_wloop_rb9        (scpu_dbg_wloop_rb9),
-	.dbg_wloop_rb10       (scpu_dbg_wloop_rb10),
-	.dbg_wloop_rb11       (scpu_dbg_wloop_rb11),
-	.dbg_wloop_rb12       (scpu_dbg_wloop_rb12),
-	.dbg_wloop_w2906_cnt  (scpu_dbg_wloop_w2906_cnt),
-	.dbg_wloop_w2906_val  (scpu_dbg_wloop_w2906_val),
-	.dbg_wloop_rb13       (scpu_dbg_wloop_rb13),
-	.dbg_wloop_rb14       (scpu_dbg_wloop_rb14),
-	.dbg_wloop_rb15       (scpu_dbg_wloop_rb15),
-	.dbg_wloop_rb16       (scpu_dbg_wloop_rb16),
-	.dbg_wloop_rb17       (scpu_dbg_wloop_rb17),
-	.dbg_wloop_rb18       (scpu_dbg_wloop_rb18),
-	.dbg_wloop_rb19       (scpu_dbg_wloop_rb19),
-	.dbg_wloop_rb20       (scpu_dbg_wloop_rb20),
-	.dbg_wloop_rb21       (scpu_dbg_wloop_rb21),
-	.dbg_wloop_rb22       (scpu_dbg_wloop_rb22),
-	.dbg_wloop_rb23       (scpu_dbg_wloop_rb23),
-	.dbg_wloop_rb24       (scpu_dbg_wloop_rb24),
-	.dbg_wloop_rb25       (scpu_dbg_wloop_rb25),
-	.dbg_wloop_rb26       (scpu_dbg_wloop_rb26),
-	.dbg_wloop_rb27       (scpu_dbg_wloop_rb27),
-	.dbg_wloop_rb28       (scpu_dbg_wloop_rb28),
-	.dbg_wloop_rb29       (scpu_dbg_wloop_rb29),
-	.dbg_wloop_rb30       (scpu_dbg_wloop_rb30),
-	.dbg_wloop_rb31       (scpu_dbg_wloop_rb31),
-	.dbg_wloop_rb32       (scpu_dbg_wloop_rb32),
-	.dbg_wloop_rb33       (scpu_dbg_wloop_rb33),
-	.dbg_wloop_rb34       (scpu_dbg_wloop_rb34),
-	.dbg_wloop_rb35       (scpu_dbg_wloop_rb35),
-	.dbg_wloop_rb36       (scpu_dbg_wloop_rb36),
-	.dbg_wloop_d292e      (scpu_dbg_wloop_d292e),
-	.dbg_wloop_d2930      (scpu_dbg_wloop_d2930),
-	.dbg_wloop_w292e_cnt  (scpu_dbg_wloop_w292e_cnt),
-	.dbg_wloop_w292e_val  (scpu_dbg_wloop_w292e_val),
-	.dbg_wloop_w2930_cnt  (scpu_dbg_wloop_w2930_cnt),
-	.dbg_wloop_w2930_val  (scpu_dbg_wloop_w2930_val),
-	.dbg_wloop_w292e_pc   (scpu_dbg_wloop_w292e_pc),
-	.dbg_wloop_w2930_pc   (scpu_dbg_wloop_w2930_pc),
-	.dbg_wloop_wb0        (scpu_dbg_wloop_wb0),
-	.dbg_wloop_wb1        (scpu_dbg_wloop_wb1),
-	.dbg_wloop_wb2        (scpu_dbg_wloop_wb2),
-	.dbg_wloop_wb3        (scpu_dbg_wloop_wb3),
-	.dbg_wloop_wb4        (scpu_dbg_wloop_wb4),
-	.dbg_wloop_wb5        (scpu_dbg_wloop_wb5),
-	.dbg_wloop_wb6        (scpu_dbg_wloop_wb6),
-	.dbg_wloop_wb7        (scpu_dbg_wloop_wb7),
-	.dbg_wloop_wb8        (scpu_dbg_wloop_wb8),
-	.dbg_wloop_wb9        (scpu_dbg_wloop_wb9),
-	.dbg_wloop_wb10       (scpu_dbg_wloop_wb10),
-	.dbg_wloop_wb11       (scpu_dbg_wloop_wb11),
-	.dbg_wloop_wb12       (scpu_dbg_wloop_wb12),
-	.dbg_wloop_wb13       (scpu_dbg_wloop_wb13),
-	.dbg_wloop_wb14       (scpu_dbg_wloop_wb14),
-	.dbg_wloop_wb15       (scpu_dbg_wloop_wb15),
-	.dbg_wloop_wb16       (scpu_dbg_wloop_wb16),
-	.dbg_wloop_wb17       (scpu_dbg_wloop_wb17),
-	.dbg_wloop_wb18       (scpu_dbg_wloop_wb18),
-	.dbg_wloop_wb19       (scpu_dbg_wloop_wb19),
-	.dbg_wloop_wb20       (scpu_dbg_wloop_wb20),
-	.dbg_wloop_wb21       (scpu_dbg_wloop_wb21),
-	.dbg_wloop_wb22       (scpu_dbg_wloop_wb22),
-	.dbg_wloop_wb23       (scpu_dbg_wloop_wb23),
-	.dbg_wloop_wb24       (scpu_dbg_wloop_wb24),
-	.dbg_wloop_wb25       (scpu_dbg_wloop_wb25),
-	.dbg_wloop_wb26       (scpu_dbg_wloop_wb26),
-	.dbg_wloop_wb27       (scpu_dbg_wloop_wb27),
-	.dbg_wloop_wb28       (scpu_dbg_wloop_wb28),
-	.dbg_wloop_wb29       (scpu_dbg_wloop_wb29),
-	.dbg_wloop_wb30       (scpu_dbg_wloop_wb30),
-	.dbg_wloop_wb31       (scpu_dbg_wloop_wb31),
-	.dbg_wloop_wb32       (scpu_dbg_wloop_wb32),
-	.dbg_wloop_wb33       (scpu_dbg_wloop_wb33),
-	.dbg_s89_cnt          (scpu_dbg_s89_cnt),
-	.dbg_s89_addr0_lo     (scpu_dbg_s89_addr0_lo),
-	.dbg_s89_addr0_hi     (scpu_dbg_s89_addr0_hi),
-	.dbg_s89_val0         (scpu_dbg_s89_val0),
-	.dbg_s89_pc0_lo       (scpu_dbg_s89_pc0_lo),
-	.dbg_s89_pc0_hi       (scpu_dbg_s89_pc0_hi),
-	.dbg_s89_pc0_bk       (scpu_dbg_s89_pc0_bk),
-	.dbg_s89_addrL_lo     (scpu_dbg_s89_addrL_lo),
-	.dbg_s89_addrL_hi     (scpu_dbg_s89_addrL_hi),
-	.dbg_s89_valL         (scpu_dbg_s89_valL),
-	.dbg_s80005c_cnt      (scpu_dbg_s80005c_cnt),
-	.dbg_s80005c_p0       (scpu_dbg_s80005c_p0),
-	.dbg_s80005c_pc1_lo   (scpu_dbg_s80005c_pc1_lo),
-	.dbg_s80005c_pc1_hi   (scpu_dbg_s80005c_pc1_hi),
-	.dbg_s80005c_pc2_lo   (scpu_dbg_s80005c_pc2_lo),
-	.dbg_s80005c_pc2_hi   (scpu_dbg_s80005c_pc2_hi),
-	.dbg_s0800_cnt        (scpu_dbg_s0800_cnt),
-	.dbg_s0800_val        (scpu_dbg_s0800_val),
-	.dbg_s0800_pc_lo      (scpu_dbg_s0800_pc_lo),
-	.dbg_s0800_pc_hi      (scpu_dbg_s0800_pc_hi),
-	.dbg_s0800_pc_bk      (scpu_dbg_s0800_pc_bk),
-	.dbg_s0800r_e0v       (scpu_dbg_s0800r_e0v),
-	.dbg_s0800r_e0p       (scpu_dbg_s0800r_e0p),
-	.dbg_s0800r_e1v       (scpu_dbg_s0800r_e1v),
-	.dbg_s0800r_e1p       (scpu_dbg_s0800r_e1p),
-	.dbg_s0800r_e2v       (scpu_dbg_s0800r_e2v),
-	.dbg_s0800r_e2p       (scpu_dbg_s0800r_e2p),
-	.dbg_s0800r_e3v       (scpu_dbg_s0800r_e3v),
-	.dbg_s0800r_e3p       (scpu_dbg_s0800r_e3p),
-	.dbg_s28da_cnt        (scpu_dbg_s28da_cnt),
-	.dbg_s28da_val        (scpu_dbg_s28da_val),
-	.dbg_s28da_pc_lo      (scpu_dbg_s28da_pc_lo),
-	.dbg_s28da_pc_hi      (scpu_dbg_s28da_pc_hi),
-	.dbg_s28da_pc_bk      (scpu_dbg_s28da_pc_bk),
-	.dbg_s390f_cnt        (scpu_dbg_s390f_cnt),
-	.dbg_s390f_val        (scpu_dbg_s390f_val),
-	.dbg_s390f_pc_lo      (scpu_dbg_s390f_pc_lo),
-	.dbg_s390f_pc_hi      (scpu_dbg_s390f_pc_hi),
-	.dbg_s390f_pc_bk      (scpu_dbg_s390f_pc_bk),
-	.dbg_s3527_cnt        (scpu_dbg_s3527_cnt),
-	.dbg_s3527_val        (scpu_dbg_s3527_val),
-	.dbg_s3527_pc_lo      (scpu_dbg_s3527_pc_lo),
-	.dbg_s3527_pc_hi      (scpu_dbg_s3527_pc_hi),
-	.dbg_s3527_pc_bk      (scpu_dbg_s3527_pc_bk),
 	.dbg_scpu_iclr        (scpu_dbg_scpu_iclr),
 	.dbg_irq_vec_count    (scpu_dbg_irq_vec_count),
 	.dbg_min_p            (scpu_dbg_min_p),
 	.dbg_rti_count        (scpu_dbg_rti_count),
 	.dbg_nmi_vec_count    (scpu_dbg_nmi_vec_count),
-	.dbg_call_depth       (scpu_dbg_call_depth),
-	.dbg_call_depth_maxabs (scpu_dbg_call_depth_maxabs),
-	.dbg_vecfetch_addr    (scpu_dbg_vecfetch_addr),
-	.dbg_jmlvec_hi        (scpu_dbg_jmlvec_hi),
-	.dbg_jmlvec_bank      (scpu_dbg_jmlvec_bank),
-	.dbg_last_07b9        (scpu_dbg_last_07b9),
 	.dbg_d019_wr_count    (scpu_dbg_d019_wr_count),
 	.dbg_dc0d_rd_count    (scpu_dbg_dc0d_rd_count),
 	.dbg_irq_fall_count   (scpu_dbg_irq_fall_count),
@@ -3385,10 +2352,7 @@ fpga64_sid_iec #(.SCPU_MCP_ACTIVE(MILESTONE_B ? 1'b1 : 1'b0)) fpga64
 	.dbg_bridge_activity_flags  (scpu_dbg_bridge_activity_flags),
 	.dbg_bridge_gap_max         (scpu_dbg_bridge_gap_max),
 	// Milestone A Option (b): SuperRAM-only HIT gate for sdram_pm.
-	.scpu_fast_path_o           (scpu_fast_path),
-	// more-turbo iter-4d (2026-05-30): read-only cpu_cache hit-rate observer.
-	.dbg_cache_hr               (scpu_dbg_cache_hr),
-	.dbg_cache_hw               (scpu_dbg_cache_hw)
+	.scpu_fast_path_o           (scpu_fast_path)
 );
 
 wire [7:0] mouse_x;

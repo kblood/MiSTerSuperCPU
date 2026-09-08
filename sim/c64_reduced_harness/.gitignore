@@ -7,8 +7,3 @@ build_staging/
 *.ghw
 *.vcd
 *.log
-build_staging_mb/
-work_mb/
-work_cache/
-build_staging_coh/
-work_coherency/

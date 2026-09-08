@@ -54,35 +54,10 @@ use work.c64_ram64k_pkg.all;  -- ram_t for the sim-only BRAM probe
 
 entity c64_reduced_top_v2 is
     generic (
-        SDRAM_BYTES : integer := 16#300000#;  -- iter-23: 3 MiB so SuperRAM banks $02-$2F are addressable (was 2 MiB = bank $00 only)
-        -- Milestone B (2026-05-30): '0' = passthrough (v2 default, single
-        -- clk32 domain). '1' = engage the MCP async bridge; the bench must
-        -- then drive clk_cpu at 64MHz. Threaded to the fpga64_sid_iec
-        -- SCPU_MCP_ACTIVE generic.
-        SCPU_MCP_ACTIVE : std_logic := '0';
-        -- iter-23: 0 = real KERNAL/BASIC (default, existing v2 behavior).
-        -- 1 = Bug-2 SuperRAM coherency test ROM (make_bug2_test_rom).
-        TEST_ROM : integer := 0;
-        -- iter-24: false = clk32 behavioral SDRAM (simple_sdram_model, the green
-        -- iter-23 baseline where data settles by the clk32 consume edge). true =
-        -- clk64-clocked SDRAM (clk64_sdram_model) with faithful sdram_pm q-FSM
-        -- timing + sticky data_valid + 1-flop clk32 sync — exposes the clk64->clk32
-        -- read-latch phase. NOTE: under true, zero-delay sim has no SDC multicycle
-        -- so the CPU itself reads stale SDRAM (it BRK-loops); this DEMONSTRATES
-        -- that Bug 2 is a setup-time / timing-asymmetry class, not a functional bug
-        -- reproducible in zero-delay RTL. See docs/session_handoff.md (iter-24).
-        CLK64_SDRAM : boolean := false
+        SDRAM_BYTES : integer := 2 * 1024 * 1024
     );
     port (
         clk32     : in  std_logic;
-        -- Milestone B: separate CPU clock (64MHz). Defaults to '0' so the
-        -- existing v2 tb (which leaves it unconnected) stays in passthrough.
-        clk_cpu   : in  std_logic := '0';
-        -- iter-24: real 64MHz SDRAM clock. The behavioral SDRAM (clk64_sdram_model)
-        -- runs here so sdram_data_valid is a genuine clk64->clk32 CDC level (the
-        -- domain Bug 2 lives in). Defaults to '0' for back-compat with tbs that
-        -- only use the clk32 path; those keep the simple_sdram_model behavior.
-        clk64     : in  std_logic := '0';
         reset     : in  std_logic;
 
         -- ioctl pseudo-interface (bench-driven PRG loader)
@@ -172,16 +147,6 @@ architecture rtl of c64_reduced_top_v2 is
     signal supercpu_bank_s : std_logic_vector(7 downto 0);
     signal cpu_has_bus_s : std_logic;
 
-    -- Milestone B (2026-05-30): connect the REAL CPU-execution dbg outputs of
-    -- fpga64_sid_iec so the bench can observe the 65C816 actually running.
-    -- dbg_cpu_pc_24 = {PBR,PC}; dbg_op_count = opcodes retired (the true
-    -- liveness metric). Previously the top left these open and drove dbg_*
-    -- from undriven internal signals → the CPU was invisible.
-    signal dut_pc24    : std_logic_vector(23 downto 0);
-    signal dut_opcount : std_logic_vector(23 downto 0);
-    signal dut_p816    : std_logic_vector(7 downto 0);
-    signal dut_dbr816  : std_logic_vector(7 downto 0);
-
     ------------------------------------------------------------------
     -- io_cycle / inj_meminit / bram_invalidate glue (from c64.sv)
     ------------------------------------------------------------------
@@ -223,19 +188,6 @@ architecture rtl of c64_reduced_top_v2 is
     signal sdram_probe_dout : std_logic_vector(7 downto 0);
     signal bram_probe_dout_s : unsigned(7 downto 0);
 
-    -- iter-24: model the real sdram_pm.v `data_valid` handshake so the DUT's
-    -- FILL_DATAVALID_GATE is actually exercised. Real semantics (sdram_pm.v:159-194):
-    --   * data_valid <= 0 at the ce-edge of a NEW SDRAM cycle (read OR write)
-    --   * data_valid <= 1 at the q==STATE_READ sample edge (dout_r fresh)
-    -- In the harness, sdram_re/sdram_we pulse for one clk32 at cycle start, and
-    -- simple_sdram_model makes dout fresh 3 clk32 later for SuperRAM (bank!=$00),
-    -- 2 clk32 later for bank $00. We mirror that with a small latency counter.
-    -- Without this, sdram_data_valid defaults '1' => the fill fires immediately
-    -- and the deferred-fill pending window (where Bug 2 lives) never opens.
-    signal sdram_ce : std_logic := '0';            -- cycle-start strobe (re or we)
-    signal sdram_dv_cnt : integer range 0 to 7 := 0; -- clk32 data_valid latency ctr
-    signal sdram_data_valid_drv : std_logic := '0';  -- data_valid (clk32 or clk64 path)
-
 begin
 
     -- Hold the DUT in reset until the ROM loader has finished filling the
@@ -256,16 +208,7 @@ begin
         variable v_status : rom_status_t;
     begin
         -- Elaboration-time (or deferred-init) ROM resolution
-        if TEST_ROM = 1 then
-            -- iter-23: force the Bug-2 SuperRAM coherency test program.
-            v_image := make_bug2_test_rom;
-            v_status.found  := true;
-            v_status.bytes  := 16384;
-            v_status.source := (others => ' ');
-            v_status.source(1 to 22) := "bug2_superram_testrom ";
-        else
-            resolve_kernal_basic(v_image, v_status);
-        end if;
+        resolve_kernal_basic(v_image, v_status);
         rom_image    <= v_image;
         rom_status_s <= v_status;
         report "rom_loader: found=" & boolean'image(v_status.found)
@@ -396,30 +339,11 @@ begin
     -- (those need to land in bank $00 of SDRAM for SuperRAM coherency)
     ------------------------------------------------------------------
     sdram_write_mux : process(clk32)
-        variable phys_bank : unsigned(7 downto 0);
     begin
         if rising_edge(clk32) then
             sdram_we   <= '0';
             sdram_re   <= '0';
             sdram_din  <= (others => '0');
-
-            -- iter-23: SuperRAM bank select, mirroring the real c64.sv
-            -- scpu_sdram_addr geometry (c64.sv:1143): SuperRAM (bank != $00)
-            -- maps to {bank, c64_addr}; bank $01 mirrors onto bank $00
-            -- (bank01_mirror_to_00); bank $00 stays bank $00. The real HW uses a
-            -- 25-bit addr with bit24=1 as the SuperRAM marker, but the 24-bit
-            -- model only needs a CONSISTENT mapping because cpu_cache is tagged by
-            -- the CPU-side {addr_hi_816, cpuAddr}, NOT the SDRAM physical address.
-            -- PREVIOUSLY this hardcoded bank $00 (x"00" & c64_addr), which made
-            -- SuperRAM unaddressable through the CPU — the structural reason no
-            -- system-level Bug-2 repro ever existed. See memory file
-            -- project_v2_harness_hardcodes_bank00.
-            if cpu_has_bus_s = '1' and supercpu_bank_s /= x"00"
-               and supercpu_bank_s /= x"01" then
-                phys_bank := unsigned(supercpu_bank_s);
-            else
-                phys_bank := x"00";
-            end if;
 
             if reset /= '1' then
                 if io_cycle_we = '1' then
@@ -427,88 +351,33 @@ begin
                     sdram_addr <= io_cycle_addr(23 downto 0);
                     sdram_din  <= std_logic_vector(io_cycle_data);
                 elsif ram_we = '1' then
-                    -- Real CPU writes via ramAddr/ramDout — SuperRAM-aware bank.
+                    -- Real writes via ramAddr/ramDout — always bank $00
                     sdram_we   <= '1';
-                    sdram_addr <= phys_bank & c64_addr;
+                    sdram_addr <= x"00" & c64_addr;
                     sdram_din  <= std_logic_vector(c64_data_out);
                 elsif ram_ce = '1' then
                     sdram_re   <= '1';
-                    sdram_addr <= phys_bank & c64_addr;
+                    sdram_addr <= x"00" & c64_addr;
                 end if;
             end if;
         end if;
     end process;
 
-    -- iter-24: the SDRAM cycle-start strobe (ce) for the clk64 model. A read OR
-    -- a write starts a cycle. sdram_re/sdram_we are 1-clk32 pulses (registered in
-    -- sdram_write_mux), i.e. 2 clk64 wide, so the clk64 model's `ce && !last_ce`
-    -- edge-detect fires exactly once per access — just like the real sdram_pm.
-    sdram_ce <= sdram_re or sdram_we;
-
-    -- ── clk32 SDRAM path (default, green iter-23 baseline) ──────────────
-    gen_sdram_clk32 : if not CLK64_SDRAM generate
-        sdram_inst32 : entity work.simple_sdram_model
-            generic map (
-                MEM_BYTES => SDRAM_BYTES
-            )
-            port map (
-                clk        => clk32,
-                reset      => reset,
-                addr       => sdram_addr,
-                din        => sdram_din,
-                we         => sdram_we,
-                re         => sdram_re,
-                dout       => sdram_dout,
-                probe_addr => probe_addr,
-                probe_dout => sdram_probe_dout
-            );
-
-        -- clk32 data_valid model: drop on read/write issue, raise 3 clk32 later
-        -- (SuperRAM) / 2 (bank $00), matching simple_sdram_model's read depth.
-        sdram_dv_proc : process(clk32)
-        begin
-            if rising_edge(clk32) then
-                if reset = '1' then
-                    sdram_data_valid_drv <= '0';
-                    sdram_dv_cnt         <= 0;
-                else
-                    if sdram_re = '1' or sdram_we = '1' then
-                        sdram_data_valid_drv <= '0';
-                        if sdram_addr(23 downto 16) /= x"00" then
-                            sdram_dv_cnt <= 3;
-                        else
-                            sdram_dv_cnt <= 2;
-                        end if;
-                    elsif sdram_dv_cnt > 1 then
-                        sdram_dv_cnt <= sdram_dv_cnt - 1;
-                    elsif sdram_dv_cnt = 1 then
-                        sdram_dv_cnt         <= 0;
-                        sdram_data_valid_drv <= '1';
-                    end if;
-                end if;
-            end if;
-        end process;
-    end generate;
-
-    -- ── clk64 SDRAM path (faithful sdram_pm timing; the dual-clock proof) ──
-    gen_sdram_clk64 : if CLK64_SDRAM generate
-        sdram_inst64 : entity work.clk64_sdram_model
-            generic map (
-                MEM_BYTES => SDRAM_BYTES
-            )
-            port map (
-                clk64      => clk64,
-                reset      => reset,
-                addr       => sdram_addr,
-                din        => sdram_din,
-                we         => sdram_we,
-                ce         => sdram_ce,
-                dout       => sdram_dout,
-                data_valid => sdram_data_valid_drv,
-                probe_addr => probe_addr,
-                probe_dout => sdram_probe_dout
-            );
-    end generate;
+    sdram_inst : entity work.simple_sdram_model
+        generic map (
+            MEM_BYTES => SDRAM_BYTES
+        )
+        port map (
+            clk        => clk32,
+            reset      => reset,
+            addr       => sdram_addr,
+            din        => sdram_din,
+            we         => sdram_we,
+            re         => sdram_re,
+            dout       => sdram_dout,
+            probe_addr => probe_addr,
+            probe_dout => sdram_probe_dout
+        );
 
     -- fpga64_sid_iec.ramDin is the data coming BACK from SDRAM. Drive it
     -- directly from the (combinational) sdram_dout.
@@ -525,12 +394,8 @@ begin
     -- DUT: the REAL fpga64_sid_iec
     ------------------------------------------------------------------
     dut : entity work.fpga64_sid_iec
-        generic map (
-            SCPU_MCP_ACTIVE => SCPU_MCP_ACTIVE
-        )
         port map (
             clk32        => clk32,
-            clk_cpu      => clk_cpu,
             reset_n      => reset_n,
             bios         => "00",  -- dol_C64 (has writable kernel_c64 dprom)
 
@@ -551,10 +416,6 @@ begin
             ext_cycle    => ext_cycle,
             refresh      => refresh_sig,
 
-            -- iter-24: model the SDRAM read-completion handshake so the DUT's
-            -- FILL_DATAVALID_GATE defers the cache fill (the Bug-2 window).
-            sdram_data_valid => sdram_data_valid_drv,
-
             cia_mode     => '0',
             turbo_mode   => "00",
             turbo_speed  => "00",
@@ -564,11 +425,8 @@ begin
             supercpu_bank  => supercpu_bank_s,
             cpu_has_bus    => cpu_has_bus_s,
 
-            -- Milestone B: real CPU-execution observability
-            dbg_cpu_pc_24  => dut_pc24,
-            dbg_op_count   => dut_opcount,
-            dbg_p          => dut_p816,
-            dbg_dbr        => dut_dbr816,
+
+
 
 
 
@@ -657,35 +515,50 @@ begin
             cass_read   => '1'
         );
 
-    -- BRAM probe DISABLED (2026-05-29): the milestone-b SDRAM-passthrough
-    -- rewrite removed the c64_ram64k instance from fpga64_sid_iec entirely
-    -- (bank $00 is now SDRAM-backed via scpu_async_bridge; c64_ram64k/cpu_cache
-    -- are dead/uncompiled — see CLAUDE.md). The old external-name alias
-    -- `^.dut.dut.ram64k_inst.ram` therefore no longer resolves at elaboration.
-    -- This `bram_probe_data` export had NO consumers in the tb (the scoreboard
-    -- reads `probe_data`, driven from the SDRAM model), so it is stubbed to a
-    -- constant. If a future bench needs to read bank $00 it must go through the
-    -- SDRAM model (`probe_addr`/`sdram_probe_dout`), not a BRAM instance.
-    bram_probe_dout_s <= (others => '0');
+    -- Task #25 — sim-only BRAM probe via VHDL-2008 external names.
+    -- We don't add a synthesisable Port C to c64_ram64k (an async probe
+    -- collapsed M10K inference, see project_bram64k_async_probe_breaks_fit.md).
+    -- Instead this top reads c64_ram64k.ram via an upward external-name alias
+    -- and re-exports the result through the bram_probe_data port, so future
+    -- benches can use the port without re-declaring their own external names.
+    --
+    -- Path encoding: '^' steps up to the bench architecture (which always
+    -- instantiates this top with label `dut`), then descends through the
+    -- fpga64_sid_iec instance (also `dut` inside this top) to ram64k_inst.
+    -- Convention requirement: every bench MUST use the instance label `dut`
+    -- for `entity work.c64_reduced_top_v2` so this path resolves.
+    bram_probe_proc : process
+        alias bram_view is
+            << variable ^.dut.dut.ram64k_inst.ram : ram_t >>;
+    begin
+        wait until rising_edge(clk32);
+        bram_probe_dout_s <= unsigned(bram_view(to_integer(probe_addr(15 downto 0))));
+    end process;
 
     ------------------------------------------------------------------
-    -- Debug pass-through to bench — now driven from the REAL fpga64_sid_iec
-    -- CPU-execution dbg ports (Milestone B, 2026-05-30). dbg_cpu_pc_24 is
-    -- {PBR,PC}; the low 16 bits are the PC/bus-address proxy.
+    -- Debug pass-through to bench
     ------------------------------------------------------------------
-    dbg_pc      <= unsigned(dut_pc24(15 downto 0));
-    dbg_pbr     <= unsigned(dut_pc24(23 downto 16));
-    dbg_p       <= unsigned(dut_p816);
-    dbg_ir      <= (others => '0');  -- IR not exported by fpga64_sid_iec
-    dbg_addr    <= unsigned(dut_pc24(15 downto 0));
-    dbg_data_in <= (others => '0');
-    dbg_we      <= '0';
-    dbg_diag_out <= unsigned(dut_dbr816);  -- expose DBR as a diag byte
+    dbg_pc      <= dbg_cpu_addr_s;  -- approximation; real PC via dbg_cpu_addr
+    dbg_pbr     <= dbg_cpu_pbr_s;
+    dbg_p       <= dbg_cpu_p_s;
+    dbg_ir      <= dbg_cpu_ir_s;
+    dbg_addr    <= dbg_cpu_addr_s;
+    dbg_data_in <= std_logic_vector(dbg_cpu_data_s);
+    dbg_we      <= dbg_cpu_we_s;
 
-    -- "en_count" now carries opcodes-retired (dbg_op_count) — the true CPU
-    -- liveness metric. A frozen/wedged CPU leaves this at 0; a running KERNAL
-    -- increments it steadily. Resized 24→32 to fit the existing port width.
-    dbg_en_count <= resize(unsigned(dut_opcount), 32);
+    -- enableCpu_816 pulse counter
+    en_count_proc : process(clk32)
+        variable cnt : unsigned(31 downto 0) := (others => '0');
+    begin
+        if rising_edge(clk32) then
+            if reset = '1' then
+                cnt := (others => '0');
+            elsif dbg_cpu_en_s = '1' then
+                cnt := cnt + 1;
+            end if;
+            dbg_en_count <= cnt;
+        end if;
+    end process;
 
     status_inj_busy   <= inj_meminit;
     status_inj_end    <= inj_end_sig;

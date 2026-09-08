@@ -39,13 +39,7 @@ entity p65c816_sst_tb is
         input_file : string  := "../../external/65816/v1.bin/06.e.txt";
         max_cases  : integer := 0;          -- 0 = run all in file
         verbose    : boolean := false;
-        prelude_base_lo : integer := 16#FE00#;  -- $00:FE00 prelude entry
-        -- When true, drive D_IN with a garbage constant on every INTERNAL
-        -- cycle (VDA=0 and VPA=0). Proves the CPU never depends on the data
-        -- bus during internal cycles -- the precondition for an internal-cycle
-        -- fast-fire speed lever (advance the CPU on internal cycles without a
-        -- real SDRAM read). If SST stays 0-fail with this on, it is safe.
-        garbage_internal : boolean := false
+        prelude_base_lo : integer := 16#FE00#  -- $00:FE00 prelude entry
     );
 end entity;
 
@@ -121,14 +115,8 @@ begin
 
     -----------------------------------------------------------------------------
     -- Combinational memory read for D_IN
-    --
-    -- garbage_internal: on internal cycles (VDA=0 and VPA=0) the W65C816 makes
-    -- no valid memory access, so the data bus is don't-care. When the generic
-    -- is set, force D_IN to a garbage constant on those cycles to PROVE the
-    -- datapath never consumes it (internal-cycle fast-fire safety proof).
     -----------------------------------------------------------------------------
-    d_in <= x"5A" when (garbage_internal and vda_s = '0' and vpa_s = '0')
-            else mem.read24(unsigned(a_out));
+    d_in <= mem.read24(unsigned(a_out));
 
     -----------------------------------------------------------------------------
     -- Memory write process
@@ -302,7 +290,7 @@ begin
             x_f   : std_logic;
             l_f   : std_logic;
         end record;
-        type cyc_arr_t is array (0 to 127) of cyc_exp_t;
+        type cyc_arr_t is array (0 to 31) of cyc_exp_t;
         variable cyc_exp : cyc_arr_t;
 
         type cyc_obs_t is record
@@ -317,7 +305,7 @@ begin
             mf    : std_logic;
             xf    : std_logic;
         end record;
-        type cyc_obs_arr_t is array (0 to 127) of cyc_obs_t;
+        type cyc_obs_arr_t is array (0 to 31) of cyc_obs_t;
         variable observed : cyc_obs_arr_t;
 
         -- Counters
@@ -470,7 +458,7 @@ begin
             readline(fin, l);
             read_eat_tag(l);
             read_dec(l, n_cy);
-            assert n_cy <= 127 report "cycle count exceeds buffer (>127)" severity failure;
+            assert n_cy <= 31 report "cycle count exceeds buffer (>31)" severity failure;
             for i in 0 to n_cy - 1 loop
                 readline(fin, l);
                 read_hex(l, tmp_addr);
