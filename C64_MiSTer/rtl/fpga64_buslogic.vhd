@@ -146,6 +146,7 @@ architecture rtl of fpga64_buslogic is
 	-- below stays identical to master's, with all clauses gated false in
 	-- vanilla mode and trivially in SuperCPU mode.
 	signal scpuRomData    : std_logic_vector(7 downto 0);
+	signal scpu_rom_rdaddr : std_logic_vector(15 downto 0);
 	signal scpu_rom_en    : std_logic;
 	signal scpu_sysram_cs   : std_logic;
 	signal scpu_sysram_data : std_logic_vector(7 downto 0);
@@ -204,9 +205,34 @@ begin
 		wrclock => clk,
 		rdclock => clk,
 
-		rdaddress => std_logic_vector(cpuAddr),
+		rdaddress => scpu_rom_rdaddr,
 		q => scpuRomData
 	);
+
+	-- VICE-faithful patched KERNAL/BASIC (2026-05-28): in EMULATION mode the
+	-- SuperCPU serves its EPROM-patched KERNAL ($E000-$FFFF) and BASIC
+	-- ($A000-$BFFF) instead of the stock C64 ROM, matching xscpu64. On real
+	-- HW the kickstart MVN-block-copies these 8KB images from the EPROM into
+	-- the bank-$00/$01 SRAM shadow (offsets confirmed by disasm: KERNAL from
+	-- $F8:$2100, BASIC from $F8:$0100 — see docs/scpu_patched_kernal_emulation_mode.md).
+	-- Because MVN is a plain block move, the shadow bytes are byte-identical
+	-- Hybrid (2026-05-28): emu-mode KERNAL/BASIC code is served from romData
+	-- (the C64 KERNAL+BASIC dprom — stock C64 in SuperCPU mode after the firmware
+	-- ROM download, with edge-robust serial that LOADs cleanly in 65816). The
+	-- ONLY thing pulled from the SuperCPU EPROM in emu mode is the cold-start
+	-- banner string $E47E-$E4AB ("**** C=64 SCPU64 ROM V0.07 ****" / "64K RAM
+	-- SYSTEM"), so the boot screen shows the SuperCPU identity. The resident
+	-- scpu_rom dprom has no wren, so this banner is download-immune (unlike the
+	-- romData dprom, which the firmware overwrites with a stock C64 ROM at boot).
+	-- For that 46-byte window the read address is offset cpuAddr-$BF00 (KERNAL
+	-- $E000 -> EPROM $2100); everywhere else scpu_rom is read at raw cpuAddr for
+	-- the native/bootmap bank-$F8 EPROM reads (native_mode='1' or bootmap='1',
+	-- which never hit the banner window). The two uses never coincide.
+	scpu_rom_rdaddr <=
+		std_logic_vector(cpuAddr - x"BF00")
+			when supercpu_en = '1' and scpu_native_mode = '0' and scpu_bootmap = '0'
+			     and cpuAddr >= x"E47E" and cpuAddr <= x"E4AB"
+		else std_logic_vector(cpuAddr);
 
 	romData <= romData_c64;
 
@@ -390,7 +416,22 @@ begin
 		elsif cs_CharLoc = '1' then
 			dataToCpu <= unsigned(charData);
 		elsif cs_romLoc = '1' then
-			dataToCpu <= unsigned(romData);
+			-- Hybrid (2026-05-28): serve romData (the C64 KERNAL+BASIC dprom) in
+			-- emulation mode. The EPROM-patched SCPU KERNAL (scpuRomData) ships
+			-- $D072/$D073-wrapped IEC serial helpers whose extra 1MHz cycles shift
+			-- the bit-cell timing and wedge LOAD"*",8,1 in 65816 mode at $ED5A.
+			-- Stock/DolphinDOS serial (romData) is unwrapped and LOADs cleanly.
+			-- EXCEPTION: the cold-start banner string $E47E-$E4AB is pulled from
+			-- the resident SuperCPU EPROM (scpuRomData, via the cpuAddr-$BF00
+			-- offset above) so the boot screen reads "**** C=64 SCPU64 ROM V0.07
+			-- ****". scpu_rom has no wren -> download-immune; pure data bytes, no
+			-- code, so serving them from the EPROM cannot affect serial behaviour.
+			if supercpu_en = '1' and scpu_native_mode = '0' and scpu_bootmap = '0'
+			   and cpuAddr >= x"E47E" and cpuAddr <= x"E4AB" then
+				dataToCpu <= unsigned(scpuRomData);
+			else
+				dataToCpu <= unsigned(romData);
+			end if;
 		elsif cs_ramLoc = '1' then
 			dataToCpu <= ramData;
 		elsif cs_vicLoc = '1' then

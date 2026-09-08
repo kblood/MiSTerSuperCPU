@@ -224,6 +224,30 @@ typedef struct packed {
   // for both T65 and SCPU. If SCPU IV/2 >> falling edges, the CPU
   // re-enters on a single source pulse (level-IRQ tail-chain).
   logic [15:0] irq_fall_count;
+  // v12 (2026-05-24): CIA1-only IRQ falling edges (pre-AND).
+  // Differential vs irq_fall_count disambiguates whether MCP affects
+  // CIA1 internally vs eats the assertion downstream of the AND.
+  logic [15:0] irq_cia1_fall_count;
+  // v12b (2026-05-24): CIA1 internal IMR / CRA snapshots. If MCP causes
+  // phantom $DC0D/$DC0E writes, these will differ between passthrough
+  // (imr=$81, cra[0]=1 during LOAD) and MCP (likely cleared).
+  logic  [4:0] cia1_imr;
+  logic  [7:0] cia1_cra;
+  // mb-probe-003 (2026-05-26): CIA1 Timer A counter, reload latch, raw ICR.
+  // Identifies which of (counter halted / reload zeroed / ICR latch stuck /
+  // downstream IRQ logic) explains why CIA1 stops firing Timer A IRQs
+  // during the MCP LOAD"*",8,1 wedge.
+  logic [15:0] cia1_timer_a;
+  logic [15:0] cia1_timer_a_latch;
+  logic  [4:0] cia1_icr;
+  // Option F (2026-05-25): CIA2 imr/cra snapshots for LOAD"*",8,1 wedge.
+  logic  [4:0] cia2_imr;
+  logic  [7:0] cia2_cra;
+  // Option G (2026-05-25): CIA2 port + DDR snapshots for IEC-port phantom-write.
+  logic  [7:0] cia2_pra;
+  logic  [7:0] cia2_prb;
+  logic  [7:0] cia2_ddra;
+  logic  [7:0] cia2_ddrb;
 
   // v232: per-source IRQ levels + last $D019 write value. Identifies
   // which source is stuck low and confirms SCPU writes the correct
@@ -608,6 +632,32 @@ typedef struct packed {
   // its bitmap renderer (init wedge somewhere upstream).
   logic  [7:0] bm1_writes;
   logic  [7:0] bm3_writes;
+
+  // Milestone B (2026-05-25): bridge-internal UART probes per
+  // docs/milestone_b_bridge_probe_design.md §B. Drive the new
+  // " FS:# DI:## RQ:#### AK:#### VF:##" suffix in the UART line so
+  // the next HW build can discriminate Race α (vector-byte aliasing)
+  // vs Race β (ack-stall accumulation) at the LOAD"*",8,1 wedge.
+  logic [3:0]  bridge_fsm_state;       // 0=IDLE 1=REQ_PENDING 2=WAIT_ACK 3=LATCH
+  logic [7:0]  bridge_last_bus_di;     // bus_di_capture_reg snapshot
+  // v2 (2026-05-26 — Codex Design 3): the next three fields are now
+  // vblank-SNAPSHOT registers (held stable per frame in clk_cpu before
+  // crossing to clk_sys, fixing v1's multi-bit-tearing CDC).
+  logic [15:0] bridge_req_count;       // wrapping IDLE→REQ_PENDING count (snap)
+  logic [15:0] bridge_ack_count;       // wrapping WAIT_ACK→LATCH count (snap)
+  logic [7:0]  bridge_vec_fetch_count; // saturating $00:$FFFE/$FFFF read count
+
+  // Milestone B v2 (2026-05-26): Codex Design 3 additions.
+  //   wait_dwell_max — max clk_cpu cycles in WAIT_ACK per frame (sat $FFFF).
+  //     The real Race β detector — bridge is one-outstanding so RQ-AK gap
+  //     can't widen, but a wedge in WAIT_ACK shows up here.
+  //   activity_flags — sticky-per-frame: {dwell_sat,_,_,_,_,wait_seen,
+  //     ack_seen,req_seen}. Tells you whether the FSM made any progress.
+  //   gap_max — max RQ-AK divergence per frame (sat $FF). Sanity check —
+  //     should be 0/1 always; any higher = invariant broken.
+  logic [15:0] bridge_wait_dwell_max;
+  logic [7:0]  bridge_activity_flags;
+  logic [7:0]  bridge_gap_max;
 } dbg_pool_t;
 `endif
 

@@ -33,6 +33,7 @@ import sys
 import os
 import time
 import glob
+import socket
 from pathlib import Path
 
 # Configuration
@@ -50,11 +51,25 @@ except ImportError:
     HAS_PARAMIKO = False
 
 def _get_ssh_client():
-    """Create a paramiko SSH client connected to MiSTer."""
-    client = paramiko.SSHClient()
-    client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-    client.connect(HOST, username=USER, password=PASS, timeout=5)
-    return client
+    """Create a paramiko SSH client connected to MiSTer.
+
+    Pre-connects a raw socket and hands it to paramiko via sock= to dodge an
+    intermittent Windows Winsock getaddrinfo race (errno 10109 / WSANO_DATA)
+    that paramiko.connect() hits when it resolves the host itself. Retries a
+    few times since the race is transient.
+    """
+    last = None
+    for _ in range(4):
+        try:
+            sock = socket.create_connection((HOST, 22), timeout=8)
+            client = paramiko.SSHClient()
+            client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+            client.connect(HOST, username=USER, password=PASS, timeout=8, sock=sock)
+            return client
+        except Exception as e:
+            last = e
+            time.sleep(1)
+    raise last
 
 def ssh(cmd, timeout=10):
     """Run a command on MiSTer via SSH."""
@@ -457,9 +472,32 @@ def cmd_keys(args):
             mtype_args = ' '.join(mtype_tokens)
             print(f"Sending keys: {raw[:80]}...")
         else:
-            # Shell-quote the whole thing if it contains special chars
-            escaped = raw.replace("'", "'\\''")
-            mtype_args = f"'{escaped}'"
+            # Mixed-mode tokenizer: each whitespace token is either an
+            # mtype special key (enter, f12, etc.), a wait:N directive,
+            # or a text run. Special/wait tokens emit one mtype argv each;
+            # contiguous text runs are merged into one quoted argv so the
+            # user can still type a multi-word phrase without losing spaces.
+            mtype_tokens = []
+            text_run = []
+
+            def flush_text():
+                if not text_run:
+                    return
+                phrase = ' '.join(text_run)
+                escaped = phrase.replace("'", "'\\''")
+                mtype_tokens.append(f"'{escaped}'")
+                text_run.clear()
+
+            for tok in tokens:
+                low = tok.lower()
+                if low in MTYPE_KEYS or low.startswith('wait:'):
+                    flush_text()
+                    mtype_tokens.append(low)
+                else:
+                    text_run.append(tok)
+            flush_text()
+
+            mtype_args = ' '.join(mtype_tokens) if mtype_tokens else f"'{raw}'"
             print(f"Sending keys: {raw[:80]}...")
 
     if _send_keys_mtype(mtype_args):

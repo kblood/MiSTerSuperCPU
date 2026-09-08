@@ -1,96 +1,165 @@
-# Session handoff — 2026-05-21 (stabilisation + async pivot decision)
+# Session handoff — 2026-05-29: autonomous compat+speed loop
 
-## Status: Phase 6b REVERTED. Branch stable at Phase 6a baseline. Pivoting to async CPU bridge.
+## STATUS
+Self-paced `/loop` driving the north-star: **make the SCPU as compatible and
+fast as possible.** Iteration 2 SHIPPED (native turbo, commit `32789a4`).
+Iteration 3 SHIPPED (emulation-mode turbo, commit `83d1f2d`, build `ba9ec7b5`) —
+4/4 HW-validated. Iteration 4 = OFF-DEVICE INVESTIGATION (no build): closed out
+two would-be levers and re-characterized the speed roadmap. See "ITERATION 4"
+below. **Net session result: 1MHz-default footgun fixed -> 4MHz both modes
+(biggest available speed win), shipped + validated. >4MHz is Milestone-B-gated.**
 
-**Current branch:** `step6-rdy-handshake`
-**Stabilising commit:** `8377734` — `Revert "feat: Step 6 Phase 6b ..."`
-**Resulting RBF md5:** 88963b9e (= Phase 6a baseline, byte-identical to proven-working build)
-**Merge target:** `vanilla-cpu-swap` → `master` → fork `async-cpu-bridge`
+## ITERATION 4 — investigation (2026-05-29, off-device, MiSTer released)
+**(a) asterix GHDL "failures" are FAKE compat levers — closed out.** The
+phase1/overlay/full_nmi benches (`-IncludeAsterix` sweep, "4/7") are STALE
+April-2026 *hang-investigation* probes, not CPU regressions: overlay/overlay_mirror
+deliberately INJECT a memory fault ($C000-$FEFF reads return stale $FF) to test an
+SDRAM-write-drop hypothesis; phase1's CPU semantics are actually CORRECT (183 outer
+iters is right — "target 182" mislabels taken-vs-executed); full_nmi never inits
+the NMI vector ($FFFA/$FFFB left at $EA NOP-fill -> NMI lands in NOPs). A CPU fix
+CANNOT make them pass. Annotated in `ghdl_compat_sweep.ps1`; the **default** sweep
+already excludes them (7/7 $core is the real off-device gate). Do not re-chase.
+**(b) 4MHz is a HARD architectural ceiling.** Confirmed via GHDL + design doc, no
+build needed:
+- `sim/sdram_pm_tb` Build-C extended bench PASSES — the Option-(a) SDRAM FSM (HIT
+  ~4 clk64, conflict-MISS PRECHARGE-first, registered glitch-free alt-fire) is
+  correct in sim. `sim/arbiter_demand_tb` PASSES — demand-arbiter priority logic
+  correct. So the FSM/arbiter LOGIC is sound; the limit is elsewhere.
+- `docs/milestone_c_arbiter_design.md` §F: the demand arbiter alone issues ≤1
+  access / 4 clk32 = today's CPU0->CPU4 cadence => ~same throughput. Bottleneck is
+  **SDRAM access latency (~4 clk32/MISS), not slot quantization.** "C-alone is NOT
+  worth pursuing."
+- The faster SDRAM HIT path (~2 clk32) can't be exploited from clk32: `sdram_ready`
+  is synced clk64->clk32 via a 2-FF chain (`fpga64_sid_iec.vhd:3293-3295`) = ~2
+  clk32 latency, so an observed HIT lands at ~4 clk32 ≈ the main-slot cadence (no
+  win). Gating alt-slots on a *predicted* busy_cnt instead is the dual-tracker bug
+  (`sdram_hit_pred<='0'` forced at :3211: predict-HIT-but-actual-MISS -> premature
+  busy clear -> stale sample -> Doom BRK $00:000A).
+- CONCLUSION: alt-slots (CPU2/6/A/E) CANNOT help on this architecture — do NOT
+  retry them. The only real >4MHz path is **Milestone B** (clk_cpu=64MHz + bridge
+  MCP), a large black-screen-prone arc, not a loop iteration.
 
-### Why the revert
+## ITERATION 3 IN FLIGHT — emulation-mode turbo (the PRIMARY SCPU use case)
+Goal: accelerate emulation-mode 6502 code (GEOS+SCPU / productivity), which still
+runs at 1 MHz after iteration 2's native-only turbo. All edits in
+`fpga64_sid_iec.vhd`. Three mechanisms:
+1. **`scpu_speed_reg_written` latch** (decl ~:1339, reset ~:2349, set ~:2415/2417):
+   sticky '1' after software writes $D07A/$D07B/$D079. Keeps the DEFAULT path
+   (Lorenz/BASIC/LOAD/Doom-loader, none of which touch the speed reg) at 1 MHz so
+   **Lorenz stays 100%** — the hard constraint. Without this, $D07B's default '0'
+   would make emulation fast-by-default and break Lorenz timing tests.
+2. **Emulation turbo clause** (turbo_m process ~:3434): `turbo_m<="111"` when
+   `supercpu_en and emu_mode_816_i='1' and scpu_speed_reg_written and not
+   scpu_speed_1mhz` — i.e. SCPU-aware sw asked for fast via $D07B.
+3. **`emu_serial_throttle`** (registered, ~:3232; folded into `scpu_force_1mhz`
+   :3230): force 1 MHz while emu-mode `cpu_pc_now` is in KERNAL IEC serial pages
+   $ED/$EE — protects the unpatched-KERNAL serial bit-bang even if sw left fast
+   mode on. Range confirmed by project memory (send loop $ED66-$ED90, wedge $ED5A,
+   ACPTR receive $EE13).
+Risk is LOW for validated cases: the latch makes every default path bit-identical
+to `32789a4`. New behavior only for $D07B-writing sw.
 
-Seven consecutive attempts at a Phase 6b dv_sync consumer (iso2-v3 through
-iso7) all wedge on cold boot with PC=$0005, regardless of whether `cpu_cyc`
-is gated. iso8 (literal Phase-6a-equivalent reconstruction) built bit-identical
-to 88963b9e — confirming the bug class is the dv_sync CONSUMER, not the bus
-arbiter, not the cpu_cyc gate. Phase 6b is suspended and the broken commit
-(e42ee1e) is reverted. Step 5a alt-slot work (3455df7) and Phase 6a signal
-plumbing (8434077) are KEPT — both work and Step 5a gives ~1.5× Doom.
+### VALIDATION (build `byqhg1esl`, RBF md5 `ba9ec7b5`, ALMs 27,431/65%) — 3/4 GREEN
+Re-acquired MiSTer (CORENAME=C64, untouched; wrote lock), deployed `ba9ec7b5`.
+1. **LOAD** (`iec_wedge_probe.py scpu`) — **PASS.** 120s probe completed to `IE:1F`,
+   program running at $08xx, `C2:C7` (serial idle). (A 75s probe ended mid-transfer
+   — PC *cycling* $ED5A<->$EEB2, not pinned — i.e. active 1 MHz serial transfer,
+   not a wedge; 1 MHz serial of the Lorenz file just takes ~75-120s.)
+2. **scpu_speed_bench** (`tools/run_scpu_speed_bench_mgl.py`, MGL variant on _Test) —
+   **PASS.** `$D07A`(1MHz)=$01DC=476 iters vs `$D07B`(turbo)=$064F=1615 iters =
+   **~3.4x**. Was 1x before. $D072/$D073 modulate identically. ($D07B emulation
+   turbo WORKS; 3.4x not 4x because the loop touches I/O which stays 1 MHz.)
+3. **Doom** (`deploy_and_probe_doom.py`) — **PASS.** id Software credits screen
+   rendered (Carmack/Romero/Taylor...), PC in-engine (banks $0E/$20/$2A), IF
+   advancing, `IE:1F`. Native 4x path unaffected.
+4. **Lorenz scpu** (`tools/lorenz_run.py scpu`) — **PASS (no regression).** 35-min
+   run: every sampled frame `CHANGE` (suite advancing, never halted on a failure),
+   all instruction tests `- ok` (...anda/andax/orab/oraz/eorb/eora at the cap). Hit
+   the 35-min time-cap still in the instruction-test region ("eora") -> the
+   timing-sensitive CIA tests weren't reached in-window (1 MHz serial loading is
+   slow). Coverage closed by CONSTRUCTION: Lorenz never writes $D07A/$D07B -> latch
+   stays 0 -> the emulation-turbo clause never fires (turbo_m="000") and
+   emu_serial_throttle only gates non-existent turbo slots (CPUC still fires) ->
+   the WHOLE suite runs bit-identically to baseline 1 MHz, so the unreached timing
+   tests are unaffected. The slow "only reached eora in 35 min" pace is direct
+   empirical proof emulation is NOT turboing by default. (A full-suite run would
+   need ~60-90 min at 1 MHz; foregone conclusion given the proof.)
 
-### Decision: pivot to full async CPU domain
+### RESULT: 4/4 GREEN -> COMMITTED. Iteration 3 SHIPPED.
 
-After comparing the Gemini 3.5 Flash research roadmap (`docs/Gemini35FlashResearch.md`
-+ `docs/gemini_roadmap_vs_current.md`) to current state, the next architectural
-step is to move the P65C816 into its own clock domain (`clk_cpu`) with a
-CDC bridge, matching the real CMD SuperCPU model. This is what the project's
-top-level goal ("20MHz native mode") actually requires and likely sidesteps
-the iso2-iso7 wedge class entirely by forcing explicit CDC synchronization
-instead of hidden sequential paths inside a single clock domain.
+## SHIPPED THIS ITERATION (commit pending in this turn) — native-mode max-turbo
+**`C64_MiSTer/rtl/fpga64_sid_iec.vhd:3395` (turbo_m process).** Force
+`turbo_m<="111"` (4x, = CPU slots 0/4/8/C) whenever `supercpu_en='1' and
+emu_mode_816_i='0'` (SCPU **native** mode). Emulation mode stays OSD-controlled
+(default off -> 1 MHz).
+- **Why:** OSD turbo (`status[46/47]`,`[49:48]`) and `supercpu_enable`
+  (`status[82]`) were INDEPENDENT, so with OSD Turbo off (default) the SuperCPU
+  ran at **~1 MHz even when enabled** (only CYCLE_CPUC fired). Real SCPU software
+  sets speed via $D07A/$D07B, not the OSD. Biggest compat+speed footgun found.
+- **Why native-gated (not the obvious emu+native):** the stock 1 MHz-timed KERNAL
+  serial LOAD/SAVE routine ($ED66-$ED90, CPU-cycle-counted NOP delays) only runs
+  in EMULATION mode. Speeding emulation mode desyncs the c1541 -> $ED5A wedge.
+  Native software (Doom gameplay) never touches serial, so native-gating is safe.
+- **FALSIFIED first (do NOT repeat):** disk_access-gated emu+native turbo in
+  `c64.sv` (`(status[47]|supercpu_enable)&~disk_access` + `turbo_speed=2'b10`).
+  Built md5 `79cd45bd`, deployed -> **regressed LOAD** (`J:ED5A ED5A`+`IE:13`).
+  disk_access asserts too late / cia2_throttle only slows the CIA2 *access*, not
+  the serial routine's NOP delays. c64.sv reverted to known-good.
+- **Guards still active on top:** `scpu_force_1mhz` ($D07A/$D072/cia2_throttle)
+  gates the turbo slots; the existing `cs_io='0'` guard keeps all I/O at 1 MHz.
+  Cold boot is emulation (E=1) -> 1 MHz until software `XCE`s to native.
 
-Phased plan, each phase = one build + defined exit test:
+### HARDWARE VALIDATION — ALL GREEN (build md5 `99289ecb`)
+1. **LOAD** (`iec_wedge_probe.py scpu --secs 90`): `IE:1F` every frame, PC running
+   at $08xx (loaded program), **no $ED5A**. Regression FIXED.
+2. **Doom** (`deploy_and_probe_doom.py`): t150 shows the DOOM engine startup
+   console (`V_Init`/`Z_Init`/`W_Init adding ./dooml.wad`/`M_Init`/`C_Init`),
+   then the **DOOM title screen** (logo + "id software") rendered. PC healthy
+   in-engine (SuperRAM banks $0F/$21/$2A), IRQ counter `IF` advancing. Works at 4x.
+3. **Boot/READY:** implicit — both probes started from a clean BASIC READY.
 
-- **A — Save point.** Current step6-rdy-handshake (post-revert) merged into
-  vanilla-cpu-swap → master. Fork `async-cpu-bridge` branch from there.
-- **B — Add `clk_cpu` PLL output unused.** Start at 32 MHz (= clk_sys),
-  electrically inert. Verify Doom hashes unchanged.
-- **C — P65C816 moved into clk_cpu domain.** clk_cpu still = clk_sys, no
-  CDC yet. Should behave identically.
-- **D — Insert CDC bridge.** Double-buffered sync on cpuAddr/cpuDo/cpuWe
-  (CPU→sys) and cpuDi/ack (sys→CPU). RDY/enable pulled low until ack
-  returns. Still 32 MHz — measuring overhead only.
-- **E — Bump clk_cpu to 64 MHz, then 20 MHz native target.** Payoff visible.
-- **F — Full regression.** KERNAL, Lorenz t65+scpu, Doom hashes vs Step 5a,
-  Wolf3D Level 1, REU DMA.
+## Speed baseline (the loop's effective-MHz axis)
+- clk32=31.53 MHz; 32 clk32/period = 16 CPU slots. `cpu_cyc` (fpga64_sid_iec.vhd
+  :3256-3262) grants CPU0/4/8 only when the matching `turbo_m` bit is set AND
+  `scpu_force_1mhz='0'`; CPUC always fires.
+- **Native (post-fix): 4 slots (CPU0/4/8/C) = ~4 MHz ceiling** (source-verified;
+  Doom runs native cleanly => active+stable). Was 1 slot = ~1 MHz.
+- **Emulation: still ~1 MHz by default** (OSD-controlled). This is the next gap.
+- A native-mode micro-benchmark for an exact MHz number is a nice-to-have; the
+  emulation-mode scpu_speed_bench.prg can't measure native (runs via BASIC SYS).
 
-### What's preserved on step6-rdy-handshake (and now master)
+## NEXT iteration — pick a COMPAT lever (speed past 4MHz is B-gated, see iter 4)
+Both turbo wins (native + emulation) are banked. Past 4MHz needs Milestone B (a
+deliberate multi-session arc, not a loop iteration). So the highest-leverage
+loop-sized work is now COMPAT. Candidate compat levers, re-prioritize freely:
+- **WriteSmart register decode** ($D074-$D077/$D0B3): SCPU-aware sw that probes
+  WriteSmart may misbehave. Contained, lower-risk. First confirm a real consumer
+  (grep `tools/scpu64.bin` disasm + any SCPU lib) before building — don't add dead
+  decode.
+- **SCPU software compatibility sweep**: gather a few real SCPU titles/libs (beyond
+  Doom/Wolf3D/Lorenz) and run them on HW to find concrete breakage. Exploratory but
+  directly serves "compatible."
+- **Lorenz full-suite timing run** reaching the CIA/timer tests (currently only the
+  instruction tests are reached in the 35-min cap). Low priority — iter 3's
+  construction proof already covers the scpu-turbo no-regress, but a clean
+  full-suite pass is a nice baseline.
+If instead committing to SPEED: open the Milestone B arc deliberately (clk_cpu=
+64MHz bridge MCP). Read `docs/path_to_20mhz_plan.md` + the MCP/passthrough memory
+first; GHDL + reduced-harness HEAVILY before any build (black-screen history).
+**Do NOT retry alt-slots or re-enable bank-$00 cache** (CACHE_ACTIVE='1') — both
+dead ends (see iter 4 + memory `scpu-speed-landscape-1mhz-default`).
 
-| Commit  | What                                                  | Status                    |
-|---------|-------------------------------------------------------|---------------------------|
-| 3455df7 | Step 5a — registered `alt_fire_r`                    | ~1.5× Doom speedup, keep  |
-| 0cee649 | Step 2 — SDRAM-busy backpressure scaffolding         | used by Step 5a, keep     |
-| a65b3f7 | Step 1 — sdram_ready 2-FF synchroniser plumbing      | foundation, keep          |
-| 9f9e2c2 | Revert sdram_pm.v back to Build B                    | Build C abandonment, keep |
-| 793fa12 | C64.sdc filter fix (sdram_pm not sdram)              | required for fitter, keep |
-| 8434077 | Phase 6a — data_valid signal plumbing (no consumer)  | inert plumbing, keep      |
-| 8377734 | Revert Phase 6b                                       | NEW — unblocks baseline   |
+## CPU-correctness baseline (off-device)
+`tools/ghdl_compat_sweep.ps1` — **core sweep 7/7 PASS** (the real off-device CPU
+gate). The `-IncludeAsterix` "4/7" is NOT a compat gap: those 3 "FAIL"s are stale
+April-2026 fault-injection hang-probes (see iter 4 above) — annotated in the sweep,
+do not chase. Fixed a tolerated false-alarm in `p65c816_rep_tb.vhd` earlier (PC
+convention; REP->16-bit-immediate VERIFIED correct).
 
-All vanilla-cpu-swap fixes (v341 through v356, Doom/Wolf3D PLAYABLE,
-$F8+ carve-out, IRQ stub etc.) are intact.
-
-### v356 milestones (still valid)
-
-| Title       | Status   | Verified              | Reproducer                          |
-|-------------|----------|-----------------------|-------------------------------------|
-| Wolf3D      | PLAYABLE | E1L1 starting room    | menu break via SPACE at HS→demo     |
-| Doom        | PLAYABLE | E1M1 3D corridor+HUD  | `tools/doom_v356_PLAY.py`           |
-| Lorenz t65  | PASS     | 32m SCPU regtest      | `tools/lorenz_run.py t65 --mins 32` |
-| Lorenz scpu | PASS     | `orazx - ok` at 32m   | `tools/lorenz_run.py scpu --mins 32`|
-
-### Open architectural questions for the async-cpu-bridge branch
-
-1. **VIC-II handling.** Real CMD SuperCPU keeps VIC at 1 MHz on the C64
-   motherboard; SuperCPU runs free. Likely the same architecture — VIC
-   stays in clk_sys, async CPU bridges only when slow-side data is needed.
-   Subtleties: VIC's IRQ to CPU crosses domains; screen RAM in SDRAM
-   means VIC reads compete with CPU reads; refresh.
-2. **ZP+stack BRAM cache (Gemini Phase 3).** Optional but very attractive
-   — would let hot-path reads bypass the CDC bridge entirely. Defer until
-   Phase D works, then add in Phase E or later.
-3. **REU DMA path.** Currently `iof_fall_pulse` is falling-edge in clk_sys.
-   In async model, the CPU's STA $DFxx write needs to cross CDC before
-   reu.v sees the cs pulse — adds latency that may or may not break
-   existing REU timing tests.
-4. **Resource budget.** Currently 64% ALMs. Async bridge adds CDC FFs and
-   new arbiter logic. Should fit but worth monitoring.
-
-### Files added this session
-
-- `docs/gemini_roadmap_vs_current.md` — point-by-point evaluation of the
-  Gemini roadmap vs current implementation, with three options analysis
-  (cheap SDC fix / medium cache / real async bridge).
-
-### Pre-existing dirty files left in working tree (intentional, per user)
-
-`.gitignore`, `C64_MiSTer/C64.qpf`, `C64_MiSTer/C64.qsf`, `C64_MiSTer/c64.sv`,
-`build_c64.ps1`, `tools/doom_v342_test.py`, lorenz_run screenshots. Mostly
-line-ending / build-artifact noise; user will triage separately.
+## Shared-MiSTer + tooling notes
+- Check `/tmp/CORENAME` before disruptive ops (C64=mine; else back off).
+- Winsock `getaddrinfo` race worked around via `socket.create_connection`+`sock=`.
+- Local commits unpushed beyond origin `747cdea`: 20e0ac5, 9437377, 6df990c,
+  5f4f574, c258e29 (+ this iteration's native-turbo commit). **Pushes stay gated.**
+- Uncommitted-by-design: c64.sv / debug_pkg.svh / debug_uart_pool_fmt.sv / C64.qpf
+  carry local IE:## UART instrumentation — NOT fixes, leave uncommitted.

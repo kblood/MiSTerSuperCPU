@@ -111,6 +111,38 @@ module debug_uart_pool_fmt
 	// compatible if needed, but the visible bytes show VR/RR now).
 	reg [15:0] lat_vic_d019_wr;
 	reg [15:0] lat_vic_resetraster;
+	// v9 MCP probe (2026-05-24): dc0d_rd_count (CIA1 ICR read counter)
+	// and d019_wr_count (VIC IRQ ack write counter). Differential v8 ↔
+	// MCP-active to test double-CIA-read hypothesis.
+	reg [15:0] lat_dc0d_rd;
+	reg [15:0] lat_d019_wr;
+	// v12 (2026-05-24): CIA1-only IRQ falling-edge count, emitted as " C1:####".
+	reg [15:0] lat_irq_cia1_fall;
+	// v12b (2026-05-24): CIA1 IMR/CRA snapshots, emitted as " IM:## CR:##".
+	reg [4:0]  lat_cia1_imr;
+	reg [7:0]  lat_cia1_cra;
+	reg [4:0]  lat_cia2_imr;
+	reg [7:0]  lat_cia2_cra;
+	reg [7:0]  lat_cia2_pra;
+	reg [7:0]  lat_cia2_prb;
+	reg [7:0]  lat_cia2_ddra;
+	reg [7:0]  lat_cia2_ddrb;
+	// Milestone B (2026-05-25): bridge-internal UART probes per
+	// docs/milestone_b_bridge_probe_design.md §B. Latched at vblank rising
+	// edge so the emitted UART line is internally consistent.
+	reg [3:0]  lat_bridge_fsm_state;
+	reg [7:0]  lat_bridge_last_bus_di;
+	reg [15:0] lat_bridge_req_count;
+	reg [15:0] lat_bridge_ack_count;
+	reg [7:0]  lat_bridge_vec_fetch_count;
+	// Milestone B v2 (2026-05-26): vblank-snapped bridge probes.
+	reg [15:0] lat_bridge_wait_dwell_max;
+	reg [7:0]  lat_bridge_activity_flags;
+	reg [7:0]  lat_bridge_gap_max;
+	// mb-probe-003 (2026-05-26): CIA1 Timer A + ICR taps.
+	reg [15:0] lat_cia1_timer_a;
+	reg [15:0] lat_cia1_timer_a_latch;
+	reg  [4:0] lat_cia1_icr;
 	// v309 doom wedge: BRK vector lo/hi — repurposes the AC slot.
 	reg  [7:0] lat_brk_vec_lo;
 	reg  [7:0] lat_brk_vec_hi;
@@ -151,9 +183,26 @@ module debug_uart_pool_fmt
 	// next byte hasn't been issued yet. byte_idx indexes the line bytes
 	// 0..LINE_LEN-1; LINE_LEN signals "line done, idle until next vblank".
 	// -----------------------------------------------------------------
-	localparam LINE_LEN = 8'd245;
+	// v9 MCP probe (2026-05-24): +16 bytes for " DR:#### D9:####" appended
+	// after B3 — dc0d_rd_count and d019_wr_count for MCP-vs-passthrough
+	// differential. Newline now at byte 260.
+	// Option F (2026-05-25): +12 bytes for " M2:## T2:##" after CR (CIA2 imr/cra).
+	// Renamed from I2/C2 to M2/T2 to avoid colliding with legacy C2: field.
+	// Option G (2026-05-25): +24 bytes for " PA:## PB:## DA:## DB:##" — CIA2
+	// PRA/PRB/DDRA/DDRB to detect IEC-port phantom writes during LOAD"*" wedge.
+	// Milestone B (2026-05-25): +33 bytes for " FS:# DI:## RQ:#### AK:#### VF:##"
+	// — bridge FSM state, last bus_di, req/ack counters, IRQ vector-fetch
+	// counter per docs/milestone_b_bridge_probe_design.md §B.3.
+	// Milestone B v2 (2026-05-26 — Codex Design 3): +20 bytes for
+	// " WD:#### FL:## GM:##" — max WAIT_ACK dwell per frame, sticky activity
+	// flags, max RQ-AK gap per frame.
+	// mb-probe-003 (2026-05-26): +22 bytes for " TA:#### TL:#### IC:##" —
+	// CIA1 Timer A current counter, reload latch, raw ICR pending bits.
+	// New tail uses bytes 369..390; newline at LINE_LEN-1 = 401, with
+	// padding bytes 391..400 as safety margin.
+	localparam LINE_LEN = 9'd402;
 
-	reg [7:0] byte_idx;
+	reg [8:0] byte_idx;
 	reg       byte_pending;     // a byte has been latched but not sent
 
 	function [7:0] hex_nibble(input [3:0] n);
@@ -162,7 +211,7 @@ module debug_uart_pool_fmt
 	endfunction
 
 	// Combinational byte selector — emits the byte for `byte_idx`.
-	function [7:0] line_byte(input [7:0] i);
+	function [7:0] line_byte(input [8:0] i);
 		case (i)
 			// "F:"
 			8'd0:  line_byte = "F";
@@ -492,8 +541,222 @@ module debug_uart_pool_fmt
 			8'd242: line_byte = hex_nibble(lat_bm3_writes[7:4]);
 			8'd243: line_byte = hex_nibble(lat_bm3_writes[3:0]);
 
-			// newline (LINE_LEN-1 = 244)
-			8'd244: line_byte = 8'h0A;
+			// v9 MCP probe (2026-05-24): " DR:#### D9:####" appended.
+			// DR = pool.dc0d_rd_count (CIA1 ICR reads, side-effect-bearing)
+			// D9 = pool.d019_wr_count (CPU writes to $D019, ack chain)
+			// Differential v8↔MCP-active hypothesis: if MCP causes double
+			// reads of $DC0D, DR will be ~2× higher in MCP-active. If the
+			// CPU is stuck in IRQ and never reaches the ack write, D9 will
+			// be lower in MCP-active.
+			8'd244: line_byte = " ";
+			8'd245: line_byte = "D";
+			8'd246: line_byte = "R";
+			8'd247: line_byte = ":";
+			8'd248: line_byte = hex_nibble(lat_dc0d_rd[15:12]);
+			8'd249: line_byte = hex_nibble(lat_dc0d_rd[11:8]);
+			8'd250: line_byte = hex_nibble(lat_dc0d_rd[7:4]);
+			8'd251: line_byte = hex_nibble(lat_dc0d_rd[3:0]);
+			8'd252: line_byte = " ";
+			8'd253: line_byte = "D";
+			8'd254: line_byte = "9";
+			8'd255: line_byte = ":";
+			9'd256: line_byte = hex_nibble(lat_d019_wr[15:12]);
+			9'd257: line_byte = hex_nibble(lat_d019_wr[11:8]);
+			9'd258: line_byte = hex_nibble(lat_d019_wr[7:4]);
+			9'd259: line_byte = hex_nibble(lat_d019_wr[3:0]);
+
+			// v12 (2026-05-24): " C1:####" — CIA1-only IRQ falling edges.
+			// If C1 ≈ IF in both passthrough and MCP, the CIA1 IRQ output is
+			// firing normally and the wedge is downstream of the AND. If C1
+			// drops along with IF in MCP, MCP affects CIA1 IRQ generation.
+			9'd260: line_byte = " ";
+			9'd261: line_byte = "C";
+			9'd262: line_byte = "1";
+			9'd263: line_byte = ":";
+			9'd264: line_byte = hex_nibble(lat_irq_cia1_fall[15:12]);
+			9'd265: line_byte = hex_nibble(lat_irq_cia1_fall[11:8]);
+			9'd266: line_byte = hex_nibble(lat_irq_cia1_fall[7:4]);
+			9'd267: line_byte = hex_nibble(lat_irq_cia1_fall[3:0]);
+
+			// v12b (2026-05-24): " IM:## CR:##" — CIA1 IMR mask (5 bits, hi
+			// nibble = '0') + CRA Timer A control. If MCP causes a phantom
+			// write that clears imr (bit0 = TA enable) or cra[0] (timer run),
+			// IM or CR will differ from passthrough.
+			9'd268: line_byte = " ";
+			9'd269: line_byte = "I";
+			9'd270: line_byte = "M";
+			9'd271: line_byte = ":";
+			9'd272: line_byte = hex_nibble({3'b000, lat_cia1_imr[4]});
+			9'd273: line_byte = hex_nibble(lat_cia1_imr[3:0]);
+			9'd274: line_byte = " ";
+			9'd275: line_byte = "C";
+			9'd276: line_byte = "R";
+			9'd277: line_byte = ":";
+			9'd278: line_byte = hex_nibble(lat_cia1_cra[7:4]);
+			9'd279: line_byte = hex_nibble(lat_cia1_cra[3:0]);
+
+			// Option F (2026-05-25): " M2:## T2:##" CIA2 IMR + CRA snapshots.
+			// M2 hi nibble = '0' (imr is 5 bits). Renamed from I2/C2 to avoid
+			// collision with the legacy "C2:" field appearing earlier in line.
+			9'd280: line_byte = " ";
+			9'd281: line_byte = "M";
+			9'd282: line_byte = "2";
+			9'd283: line_byte = ":";
+			9'd284: line_byte = hex_nibble({3'b000, lat_cia2_imr[4]});
+			9'd285: line_byte = hex_nibble(lat_cia2_imr[3:0]);
+			9'd286: line_byte = " ";
+			9'd287: line_byte = "T";
+			9'd288: line_byte = "2";
+			9'd289: line_byte = ":";
+			9'd290: line_byte = hex_nibble(lat_cia2_cra[7:4]);
+			9'd291: line_byte = hex_nibble(lat_cia2_cra[3:0]);
+
+			// Option G (2026-05-25): " PA:## PB:## DA:## DB:##" CIA2 port + DDR.
+			// CIA2 PRA $DD00 = IEC ATN/CLK/DATA out + serial bus drive bits.
+			// CIA2 DDRA $DD02 sets which bits are outputs. If MCP phantom-clears
+			// DDRA bits, IEC outputs go hi-Z and drive sees no command edges.
+			9'd292: line_byte = " ";
+			9'd293: line_byte = "P";
+			9'd294: line_byte = "A";
+			9'd295: line_byte = ":";
+			9'd296: line_byte = hex_nibble(lat_cia2_pra[7:4]);
+			9'd297: line_byte = hex_nibble(lat_cia2_pra[3:0]);
+			9'd298: line_byte = " ";
+			9'd299: line_byte = "P";
+			9'd300: line_byte = "B";
+			9'd301: line_byte = ":";
+			9'd302: line_byte = hex_nibble(lat_cia2_prb[7:4]);
+			9'd303: line_byte = hex_nibble(lat_cia2_prb[3:0]);
+			9'd304: line_byte = " ";
+			9'd305: line_byte = "D";
+			9'd306: line_byte = "A";
+			9'd307: line_byte = ":";
+			9'd308: line_byte = hex_nibble(lat_cia2_ddra[7:4]);
+			9'd309: line_byte = hex_nibble(lat_cia2_ddra[3:0]);
+			9'd310: line_byte = " ";
+			9'd311: line_byte = "D";
+			9'd312: line_byte = "B";
+			9'd313: line_byte = ":";
+			9'd314: line_byte = hex_nibble(lat_cia2_ddrb[7:4]);
+			9'd315: line_byte = hex_nibble(lat_cia2_ddrb[3:0]);
+
+			// Milestone B (2026-05-25): bridge-internal UART probes per
+			// docs/milestone_b_bridge_probe_design.md §B.3. Layout:
+			//   " FS:# DI:## RQ:#### AK:#### VF:##"
+			// 33 bytes total — FS=5, DI=6, RQ=8, AK=8, VF=6.
+			// " FS:#" — bridge FSM state (1 hex char, 0..3).
+			9'd316: line_byte = " ";
+			9'd317: line_byte = "F";
+			9'd318: line_byte = "S";
+			9'd319: line_byte = ":";
+			9'd320: line_byte = hex_nibble(lat_bridge_fsm_state);
+			// " DI:##" — last_bus_di (bus_di_capture_reg).
+			9'd321: line_byte = " ";
+			9'd322: line_byte = "D";
+			9'd323: line_byte = "I";
+			9'd324: line_byte = ":";
+			9'd325: line_byte = hex_nibble(lat_bridge_last_bus_di[7:4]);
+			9'd326: line_byte = hex_nibble(lat_bridge_last_bus_di[3:0]);
+			// " RQ:####" — saturating IDLE→REQ_PENDING request count.
+			9'd327: line_byte = " ";
+			9'd328: line_byte = "R";
+			9'd329: line_byte = "Q";
+			9'd330: line_byte = ":";
+			9'd331: line_byte = hex_nibble(lat_bridge_req_count[15:12]);
+			9'd332: line_byte = hex_nibble(lat_bridge_req_count[11:8]);
+			9'd333: line_byte = hex_nibble(lat_bridge_req_count[7:4]);
+			9'd334: line_byte = hex_nibble(lat_bridge_req_count[3:0]);
+			// " AK:####" — saturating WAIT_ACK→LATCH ack count.
+			9'd335: line_byte = " ";
+			9'd336: line_byte = "A";
+			9'd337: line_byte = "K";
+			9'd338: line_byte = ":";
+			9'd339: line_byte = hex_nibble(lat_bridge_ack_count[15:12]);
+			9'd340: line_byte = hex_nibble(lat_bridge_ack_count[11:8]);
+			9'd341: line_byte = hex_nibble(lat_bridge_ack_count[7:4]);
+			9'd342: line_byte = hex_nibble(lat_bridge_ack_count[3:0]);
+			// " VF:##" — saturating $00:$FFFE/$FFFF read count (IRQs).
+			9'd343: line_byte = " ";
+			9'd344: line_byte = "V";
+			9'd345: line_byte = "F";
+			9'd346: line_byte = ":";
+			9'd347: line_byte = hex_nibble(lat_bridge_vec_fetch_count[7:4]);
+			9'd348: line_byte = hex_nibble(lat_bridge_vec_fetch_count[3:0]);
+
+			// Milestone B v2 (2026-05-26 — Codex Design 3) field layout:
+			//   " WD:####"  — max WAIT_ACK dwell per frame (Race β detector)
+			//   " FL:##"    — sticky activity flags
+			//                 bit 0 = req_seen (any IDLE→REQ_PENDING)
+			//                 bit 1 = ack_seen (any WAIT_ACK→LATCH)
+			//                 bit 2 = wait_seen (any clk_cpu in WAIT_ACK)
+			//                 bit 7 = wait_dwell saturated to $FFFF
+			//   " GM:##"    — max RQ-AK gap per frame (sanity check)
+			// " WD:####"
+			9'd349: line_byte = " ";
+			9'd350: line_byte = "W";
+			9'd351: line_byte = "D";
+			9'd352: line_byte = ":";
+			9'd353: line_byte = hex_nibble(lat_bridge_wait_dwell_max[15:12]);
+			9'd354: line_byte = hex_nibble(lat_bridge_wait_dwell_max[11:8]);
+			9'd355: line_byte = hex_nibble(lat_bridge_wait_dwell_max[7:4]);
+			9'd356: line_byte = hex_nibble(lat_bridge_wait_dwell_max[3:0]);
+			// " FL:##"
+			9'd357: line_byte = " ";
+			9'd358: line_byte = "F";
+			9'd359: line_byte = "L";
+			9'd360: line_byte = ":";
+			9'd361: line_byte = hex_nibble(lat_bridge_activity_flags[7:4]);
+			9'd362: line_byte = hex_nibble(lat_bridge_activity_flags[3:0]);
+			// " GM:##"
+			9'd363: line_byte = " ";
+			9'd364: line_byte = "G";
+			9'd365: line_byte = "M";
+			9'd366: line_byte = ":";
+			9'd367: line_byte = hex_nibble(lat_bridge_gap_max[7:4]);
+			9'd368: line_byte = hex_nibble(lat_bridge_gap_max[3:0]);
+
+			// mb-probe-003: CIA1 Timer A internal state.
+			//   " TA:####" = lat_cia1_timer_a       (live counter)
+			//   " TL:####" = lat_cia1_timer_a_latch (reload value {ta_hi,ta_lo})
+			//   " IC:##"   = lat_cia1_icr           (raw 5-bit ICR; bit 0 = TA pending)
+			// " TA:####"
+			9'd369: line_byte = " ";
+			9'd370: line_byte = "T";
+			9'd371: line_byte = "A";
+			9'd372: line_byte = ":";
+			9'd373: line_byte = hex_nibble(lat_cia1_timer_a[15:12]);
+			9'd374: line_byte = hex_nibble(lat_cia1_timer_a[11:8]);
+			9'd375: line_byte = hex_nibble(lat_cia1_timer_a[7:4]);
+			9'd376: line_byte = hex_nibble(lat_cia1_timer_a[3:0]);
+			// " TL:####"
+			9'd377: line_byte = " ";
+			9'd378: line_byte = "T";
+			9'd379: line_byte = "L";
+			9'd380: line_byte = ":";
+			9'd381: line_byte = hex_nibble(lat_cia1_timer_a_latch[15:12]);
+			9'd382: line_byte = hex_nibble(lat_cia1_timer_a_latch[11:8]);
+			9'd383: line_byte = hex_nibble(lat_cia1_timer_a_latch[7:4]);
+			9'd384: line_byte = hex_nibble(lat_cia1_timer_a_latch[3:0]);
+			// " IC:##" — upper nibble is bit 4 only (icr is 5 bits)
+			9'd385: line_byte = " ";
+			9'd386: line_byte = "I";
+			9'd387: line_byte = "C";
+			9'd388: line_byte = ":";
+			9'd389: line_byte = hex_nibble({3'b000, lat_cia1_icr[4]});
+			9'd390: line_byte = hex_nibble(lat_cia1_icr[3:0]);
+
+			// Padding to safety margin; newline at LINE_LEN-1 = 401.
+			9'd391: line_byte = " ";
+			9'd392: line_byte = " ";
+			9'd393: line_byte = " ";
+			9'd394: line_byte = " ";
+			9'd395: line_byte = " ";
+			9'd396: line_byte = " ";
+			9'd397: line_byte = " ";
+			9'd398: line_byte = " ";
+			9'd399: line_byte = " ";
+			9'd400: line_byte = " ";
+			9'd401: line_byte = 8'h0A;
 
 			default: line_byte = 8'h20;
 		endcase
@@ -569,6 +832,22 @@ module debug_uart_pool_fmt
 				// v269: VIC-internal $D019 ack diagnostic latches
 				lat_vic_d019_wr       <= pool.vic_d019_wr_count;
 				lat_vic_resetraster   <= pool.vic_resetraster_count;
+				// v9 MCP probe (2026-05-24): CIA1 ICR-read + d019 ack-write
+				lat_dc0d_rd           <= pool.dc0d_rd_count;
+				lat_d019_wr           <= pool.d019_wr_count;
+				// v12 (2026-05-24): CIA1-only IRQ falling edges
+				lat_irq_cia1_fall     <= pool.irq_cia1_fall_count;
+				// v12b (2026-05-24): CIA1 IMR/CRA snapshots
+				lat_cia1_imr          <= pool.cia1_imr;
+				lat_cia1_cra          <= pool.cia1_cra;
+				// Option F (2026-05-25): CIA2 imr/cra snapshots
+				lat_cia2_imr          <= pool.cia2_imr;
+				lat_cia2_cra          <= pool.cia2_cra;
+				// Option G (2026-05-25): CIA2 PRA/PRB/DDR snapshots
+				lat_cia2_pra          <= pool.cia2_pra;
+				lat_cia2_prb          <= pool.cia2_prb;
+				lat_cia2_ddra         <= pool.cia2_ddra;
+				lat_cia2_ddrb         <= pool.cia2_ddrb;
 				// v309: BRK vector lo/hi
 				lat_brk_vec_lo        <= pool.brk_vec_lo;
 				lat_brk_vec_hi        <= pool.brk_vec_hi;
@@ -592,7 +871,25 @@ module debug_uart_pool_fmt
 				// v347 doom bitmap-write probe (bm1/bm3 per-frame counters)
 				lat_bm1_writes <= pool.bm1_writes;
 				lat_bm3_writes <= pool.bm3_writes;
-				byte_idx  <= 8'd0;
+				// Milestone B (2026-05-25): bridge-internal UART probes per
+				// docs/milestone_b_bridge_probe_design.md §B. Already
+				// 2-FF-synced to clk_sys in c64.sv; latch once per vblank
+				// so the UART line stays internally consistent.
+				lat_bridge_fsm_state       <= pool.bridge_fsm_state;
+				lat_bridge_last_bus_di     <= pool.bridge_last_bus_di;
+				lat_bridge_req_count       <= pool.bridge_req_count;
+				lat_bridge_ack_count       <= pool.bridge_ack_count;
+				lat_bridge_vec_fetch_count <= pool.bridge_vec_fetch_count;
+				// Milestone B v2 (2026-05-26): vblank-snapped probes.
+				lat_bridge_wait_dwell_max  <= pool.bridge_wait_dwell_max;
+				lat_bridge_activity_flags  <= pool.bridge_activity_flags;
+				lat_bridge_gap_max         <= pool.bridge_gap_max;
+				// mb-probe-003: CIA1 internal taps (clk_sys-domain regs,
+				// no sync needed — captured at vblank for line consistency).
+				lat_cia1_timer_a           <= pool.cia1_timer_a;
+				lat_cia1_timer_a_latch     <= pool.cia1_timer_a_latch;
+				lat_cia1_icr               <= pool.cia1_icr;
+				byte_idx  <= 9'd0;
 			end
 			else if (byte_idx < LINE_LEN && !tx_busy && !byte_pending) begin
 				tx_data      <= line_byte(byte_idx);
@@ -602,7 +899,7 @@ module debug_uart_pool_fmt
 			else if (byte_pending && tx_busy) begin
 				// Send pulse acknowledged by transmitter; advance.
 				byte_pending <= 1'b0;
-				byte_idx     <= byte_idx + 8'd1;
+				byte_idx     <= byte_idx + 9'd1;
 			end
 		end
 	end

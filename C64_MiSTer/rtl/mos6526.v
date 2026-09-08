@@ -36,8 +36,40 @@ module mos6526 (
   input  wire       cnt_in,
   output reg        cnt_out,
 
-  output reg        irq_n
+  output reg        irq_n,
+
+  // v12b (2026-05-24) MCP-probe debug taps — expose imr/cra so external
+  // counters can detect phantom writes during MCP wedge.
+  output wire [4:0] dbg_imr,
+  output wire [7:0] dbg_cra,
+  // Option G (2026-05-25): port + DDR snapshots for CIA2 IEC-port phantom-write
+  // detection. CIA2 $DD00/$DD01/$DD02/$DD03 drive IEC ATN/CLK/DATA — if these
+  // get phantom-written between bridge requests, IEC handshake breaks silently.
+  output wire [7:0] dbg_pra,
+  output wire [7:0] dbg_prb,
+  output wire [7:0] dbg_ddra,
+  output wire [7:0] dbg_ddrb,
+  // mb-probe-003 (2026-05-26): CIA Timer A + ICR internal state to identify
+  // why Timer A IRQs stop firing during the MCP LOAD"*" wedge (mb-probe-002
+  // proved the bridge is healthy; CIA1 IF/C1 freeze at $054D mid-LOAD).
+  // dbg_timer_a       = live 16-bit Timer A counter value
+  // dbg_timer_a_latch = 16-bit reload value {ta_hi, ta_lo}
+  // dbg_icr           = raw 5-bit ICR pending bits (bit 0 = Timer A pending)
+  output wire [15:0] dbg_timer_a,
+  output wire [15:0] dbg_timer_a_latch,
+  output wire [4:0]  dbg_icr
 );
+
+assign dbg_imr  = imr;
+assign dbg_cra  = cra;
+assign dbg_pra  = pra;
+assign dbg_prb  = prb;
+assign dbg_ddra = ddra;
+assign dbg_ddrb = ddrb;
+// mb-probe-003: Timer A counter + reload latch + raw ICR pending bits
+assign dbg_timer_a       = timer_a;
+assign dbg_timer_a_latch = {ta_hi, ta_lo};
+assign dbg_icr           = icr;
 
 // Internal Registers
 reg [7:0] pra;

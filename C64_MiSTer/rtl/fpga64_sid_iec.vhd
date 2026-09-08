@@ -43,6 +43,7 @@ use IEEE.numeric_std.all;
 entity fpga64_sid_iec is
 port(
 	clk32       : in  std_logic;
+	clk_cpu     : in  std_logic := '0';
 	reset_n     : in  std_logic;
 	bios        : in  std_logic_vector(1 downto 0);
 	
@@ -284,6 +285,40 @@ port(
 	-- v231: source-side IRQ falling-edge count (matches IV/2 if no
 	-- mid-handler re-entry).
 	dbg_irq_fall_count   : out std_logic_vector(15 downto 0);
+	-- v12 (2026-05-24): CIA1-only IRQ falling-edge count. Pre-AND with
+	-- vic/n/ext_n. Differential vs dbg_irq_fall_count disambiguates
+	-- whether MCP affects CIA1 internally (both rates drop together)
+	-- or whether a downstream AND'd term eats the assertion (CIA1
+	-- rate stays ~50/s, combined drops).
+	dbg_irq_cia1_fall_count : out std_logic_vector(15 downto 0);
+	-- v12b (2026-05-24): CIA1 imr/cra current value snapshots. If MCP
+	-- causes phantom $DC0D/$DC0E writes during LOAD, imr (interrupt
+	-- mask) or cra (Timer A control) will differ from passthrough.
+	dbg_cia1_imr         : out std_logic_vector(4 downto 0);
+	dbg_cia1_cra         : out std_logic_vector(7 downto 0);
+	-- mb-probe-003 (2026-05-26): CIA1 Timer A counter, reload latch,
+	-- and raw 5-bit ICR pending bits. Identifies whether Timer A IRQ
+	-- generation stops because (a) counter frozen at $0000 = count
+	-- enable lost via phantom CRA[0] clear, (b) reload latch frozen at
+	-- $0000 = phantom write to $DC04/$DC05, (c) ICR bit 0 stuck set =
+	-- int_reset doesn't fire on $DC0D read, or (d) all three sane and
+	-- irq_n stays high anyway = downstream IRQ logic bug.
+	dbg_cia1_timer_a       : out std_logic_vector(15 downto 0);
+	dbg_cia1_timer_a_latch : out std_logic_vector(15 downto 0);
+	dbg_cia1_icr           : out std_logic_vector(4 downto 0);
+	-- Option F (2026-05-25): CIA2 imr/cra snapshots for LOAD"*",8,1 wedge.
+	-- Distinguishes CIA2 phantom-write (would change imr/cra during wedge)
+	-- from IEC protocol stall (imr/cra steady but byte-receive stuck).
+	dbg_cia2_imr         : out std_logic_vector(4 downto 0);
+	dbg_cia2_cra         : out std_logic_vector(7 downto 0);
+	-- Option G (2026-05-25): CIA2 port + DDR snapshots. PRA/DDRA = $DD00/$DD02
+	-- (IEC ATN/CLK/DATA out + serial bus drive bits). PRB/DDRB = $DD01/$DD03
+	-- (user port). If MCP phantom-writes any of these between bridge requests,
+	-- IEC handshake breaks silently.
+	dbg_cia2_pra         : out std_logic_vector(7 downto 0);
+	dbg_cia2_prb         : out std_logic_vector(7 downto 0);
+	dbg_cia2_ddra        : out std_logic_vector(7 downto 0);
+	dbg_cia2_ddrb        : out std_logic_vector(7 downto 0);
 	-- v232: per-source IRQ level samples + last $D019 write value.
 	-- Identifies WHICH source is stuck low and confirms whether the
 	-- SCPU is writing the correct ack value to $D019.
@@ -673,7 +708,32 @@ port(
 	-- saw any non-zero byte that frame. B6=$00 → screen is genuinely empty
 	-- (everything VIC fetched was zero). B6 != $00 → screen has data but VIC
 	-- pipeline / colour / mode register is mismatched.
-	dbg_vic_di_or              : out std_logic_vector(7 downto 0)
+	dbg_vic_di_or              : out std_logic_vector(7 downto 0);
+
+	-- Milestone B (2026-05-25): bridge-internal UART probes per
+	-- docs/milestone_b_bridge_probe_design.md §B. These are clk_cpu-domain
+	-- snapshots; c64.sv handles the 2-FF sync into clk_sys for the UART
+	-- formatter. Purpose: discriminate Race α (vector-byte aliasing) vs
+	-- Race β (ack-stall accumulation) at the LOAD"*",8,1 wedge moment.
+	dbg_bridge_fsm_state       : out std_logic_vector(3 downto 0);
+	dbg_bridge_last_bus_di     : out std_logic_vector(7 downto 0);
+	dbg_bridge_req_count       : out std_logic_vector(15 downto 0);
+	dbg_bridge_ack_count       : out std_logic_vector(15 downto 0);
+	dbg_bridge_vec_fetch_count : out std_logic_vector(7 downto 0);
+	-- Milestone B v2 (2026-05-26): three new bridge probes per Codex
+	-- Design 3. WD = max WAIT_ACK dwell in clk_cpu cycles per vblank;
+	-- FL = sticky activity flags; GM = max RQ-AK gap per vblank.
+	dbg_bridge_wait_dwell_max  : out std_logic_vector(15 downto 0);
+	dbg_bridge_activity_flags  : out std_logic_vector(7 downto 0);
+	dbg_bridge_gap_max         : out std_logic_vector(7 downto 0);
+
+	-- Milestone A Option (b) (2026-05-26): SuperRAM-only HIT gate for
+	-- sdram_pm.v. Surfaces the internal scpu_fast_path signal so the
+	-- controller's HIT path engages only on SuperRAM traffic (banks != $00,
+	-- not I/O, no DMA). c64.sv passes this through into sdram_pm's new
+	-- fast_path input. Drives '0' when 6510-only or during DMA, which keeps
+	-- the controller on its MISS-only path = bit-identical to Build B.
+	scpu_fast_path_o           : out std_logic
 );
 end fpga64_sid_iec;
 
@@ -743,6 +803,19 @@ attribute preserve of sdram_ready_sync : signal is true;
 signal sdram_data_valid_sync : std_logic := '1';
 attribute preserve of sdram_data_valid_sync : signal is true;
 
+-- Step 6 (Milestone A, 2026-05-22): edge-detect prev for sdram_ready_sync.
+-- Used to early-clear sdram_busy_cnt when the SDRAM controller reports
+-- ready BEFORE the static decrement would expire. On Build B (4-clk32
+-- cycle, 2-FF sync = ~2 clk32 latency) the synced edge arrives at
+-- clk32 5-6 — after the static counter has already cleared at clk32 4 —
+-- so this is a no-op for the current SDRAM controller. Becomes active
+-- under Build C's 3-clk64 HIT path where the synced edge arrives at
+-- clk32 ~3, opening the alt-slot window at CPU2.
+-- Init HIGH to match sdram_ready_sync init; prevents a spurious power-on
+-- edge clear when the counter hasn't been loaded yet.
+signal sdram_ready_sync_prev : std_logic := '1';
+attribute preserve of sdram_ready_sync_prev : signal is true;
+
 -- Option C Mitigation A — SCPU SuperRAM alt-slot fast-path (Step 2, 2026-05-20).
 -- scpu_fast_path is '1' when the SCPU CPU core is executing in a SuperRAM
 -- bank (≠ $00) and the current access does not hit I/O ($D000-$DFFF) and
@@ -764,6 +837,31 @@ signal scpu_fast_path : std_logic;
 signal sdram_busy_cnt : unsigned(2 downto 0) := (others => '0');
 signal sdram_busy     : std_logic;
 
+-- Milestone A Build C (2026-05-25): HIT/MISS predictor for the busy-counter
+-- preload. Mirrors sdram_pm.v's internal row-tracking against the bus-side
+-- address visible here. When the prediction is HIT, the preload is "001"
+-- (short reservation; ready_sync rising edge closes the rest of the loop);
+-- otherwise "011" (Build B worst-case floor — bit-identical to the
+-- pre-Build-C behaviour). The mirror is INTENTIONALLY conservative: any
+-- false-MISS prediction just keeps the existing cadence, while a false-HIT
+-- prediction would risk firing the alt-slot before the controller is done.
+-- The predictor therefore only marks HIT when it has high confidence.
+--
+-- DESIGN NOTE: sdram_pm.v's HIT detection runs on the *final* 25-bit SDRAM
+-- address built in c64.sv (scpu_sdram_addr | cart_addr | reu_ram_addr
+-- depending on mux state). fpga64_sid_iec.vhd does not see that mux. For
+-- the SCPU long-mode path the predictor uses {addr_hi_816, systemAddr}
+-- which matches the dominant case (Doom/Wolf3D-style SuperRAM workloads).
+-- For the 6510 / bank-$00 path the predictor uses systemAddr alone (bank
+-- = 0 implicitly). Cartridge mem-req and REU DMA paths are predicted MISS
+-- (their addressing isn't tracked here). All these conservatism choices
+-- are safe — they never produce false HITs, just leave some HIT cycles
+-- on the table that the real sdram_pm.v will still service in 3 clk64.
+signal sdram_pred_bank      : unsigned(1 downto 0) := (others => '0');
+signal sdram_pred_row       : unsigned(12 downto 0) := (others => '0');
+signal sdram_pred_valid     : std_logic := '0';
+signal sdram_hit_pred       : std_logic;
+
 -- Step 5 trial (2026-05-20, side branch step5-altslot-registered):
 -- Registered alt-slot fire signal — recovery from the Step 2 alt-slot wedge.
 -- Latched at CPU1/5/9/D under busy='0' + scpu_fast_path + cs_ram, then ORed
@@ -774,6 +872,15 @@ signal sdram_busy     : std_logic;
 -- identical behaviour to Step 2 / bisect-1. On Build C HIT (counter=1)
 -- alt_fire_r latches 1 → CPU2 fires next clk32 → 8 MHz cadence.
 signal alt_fire_r : std_logic := '0';
+
+-- Step 7b (2026-05-23): Conservative variant — alt-fire at CPU3/7/B/F
+-- gated on scpu_fast_path (SuperRAM bank ≠ $00 only). Previous Step 7
+-- (bank-0 safe) wedged KERNAL cold-init at $00:E357 from boot. This
+-- variant keeps bank-0 accesses on original cadence (boot path intact)
+-- while letting SuperRAM accesses (Doom, Wolf3D, long-mode bench) get
+-- the extra fire. Trade-off: bench's bank-0 ZP loop won't show
+-- speedup, but SuperRAM workloads should observe ~5 MHz vs 4.
+signal alt_fire_r2     : std_logic := '0';
 signal cpuWe        : std_logic;
 signal cpuWe_pre    : std_logic;
 signal cpuAddr      : unsigned(15 downto 0);
@@ -803,12 +910,46 @@ signal nmi_ack_6510 : std_logic;
 signal cpuAddr_816  : unsigned(15 downto 0);
 signal cpuDo_816    : unsigned(7 downto 0);
 signal cpuWe_816    : std_logic;
+-- Raw P65C816 outputs, fed into the async bridge. The bridge produces
+-- the cpu*_816 signals consumed by the rest of the arbiter.
+signal cpu816_addr_raw    : unsigned(15 downto 0);
+signal cpu816_addr_hi_raw : unsigned(7 downto 0);
+signal cpu816_do_raw      : unsigned(7 downto 0);
+signal cpu816_we_raw      : std_logic;
+signal cpu816_vpa_raw     : std_logic;
+signal cpu816_vda_raw     : std_logic;
+signal cpu816_di_to_cpu   : unsigned(7 downto 0);
+signal cpu816_rdy_to_cpu  : std_logic;
+signal cpu816_enable_to_cpu : std_logic;
+signal cpu816_dbg_is_slow : std_logic;
+-- Milestone B (2026-05-25): bridge-internal probes (clk_cpu domain).
+-- Wired from scpu_async_bridge_inst out the entity ports to c64.sv.
+signal cpu816_dbg_fsm_state          : unsigned(3 downto 0);
+signal cpu816_dbg_last_bus_di        : unsigned(7 downto 0);
+signal cpu816_dbg_req_count          : unsigned(15 downto 0);
+signal cpu816_dbg_ack_count          : unsigned(15 downto 0);
+signal cpu816_dbg_vec_fetch_count    : unsigned(7 downto 0);
+-- Milestone B v2 (Codex Design 3) snapshot outputs from bridge.
+signal cpu816_dbg_wait_dwell_max     : unsigned(15 downto 0);
+signal cpu816_dbg_activity_flags     : unsigned(7 downto 0);
+signal cpu816_dbg_gap_max            : unsigned(7 downto 0);
 signal cpuIO_816    : unsigned(7 downto 0);
 signal nmi_ack_816  : std_logic;
 signal addr_hi_816  : unsigned(7 downto 0);
 signal emu_mode_816_i : std_logic;
 signal vpa_816      : std_logic;  -- unused for now; reserved for future
 signal vda_816      : std_logic;  -- unused for now; reserved for future
+-- v13g (2026-05-25): 1-cycle delayed vpa/vda for widening the CIA2
+-- cs_n gate window. v13e proved the v13d CIA1-style gate
+-- (cs_n => not (cs_cia2 and (not cpuWe or vpa or vda))) drops some
+-- early KERNAL CIA2 setup write, wedging CPU at PC=$018C. CIA2 IEC
+-- writes appear edge-timing-critical in a way CIA1 mask writes aren't.
+-- Hypothesis: widening the gate by 1 clk_sys cycle on either side of
+-- the vpa/vda window keeps phantom-write protection (gap between
+-- requests is many cycles) while letting all legitimate writes through.
+signal vpa_816_d1   : std_logic := '0';
+signal vda_816_d1   : std_logic := '0';
+signal cia2_write_safe : std_logic;
 signal enableCpu_6510 : std_logic;
 signal enableCpu_816  : std_logic;
 
@@ -910,10 +1051,30 @@ signal nmi_vec_count_r  : unsigned(15 downto 0) := (others => '0');
 -- v230
 signal d019_wr_count_r  : unsigned(15 downto 0) := (others => '0');
 signal dc0d_rd_count_r  : unsigned(15 downto 0) := (others => '0');
+-- v13 (2026-05-24) $DC0D write count for phantom-write detection
+signal dc0d_wr_count_r  : unsigned(15 downto 0) := (others => '0');
 -- v231 IRQ source-level falling-edge counter
 signal irq_combined     : std_logic;
 signal irq_combined_d   : std_logic := '1';
 signal irq_fall_count_r : unsigned(15 downto 0) := (others => '0');
+-- v12 (2026-05-24) CIA1-only IRQ falling-edge counter for MCP probe
+signal irq_cia1_d       : std_logic := '1';
+signal irq_cia1_fall_count_r : unsigned(15 downto 0) := (others => '0');
+-- v12b (2026-05-24) CIA1 internal reg taps for phantom-write detection
+signal cia1_imr_lvl     : std_logic_vector(4 downto 0);
+signal cia1_cra_lvl     : std_logic_vector(7 downto 0);
+-- mb-probe-003: CIA1 Timer A + ICR internal taps
+signal cia1_timer_a_lvl       : std_logic_vector(15 downto 0);
+signal cia1_timer_a_latch_lvl : std_logic_vector(15 downto 0);
+signal cia1_icr_lvl           : std_logic_vector(4 downto 0);
+-- Option F (2026-05-25) CIA2 internal reg taps for LOAD"*",8,1 wedge probe
+signal cia2_imr_lvl     : std_logic_vector(4 downto 0);
+signal cia2_cra_lvl     : std_logic_vector(7 downto 0);
+-- Option G (2026-05-25) CIA2 port + DDR taps for IEC-port phantom-write detect
+signal cia2_pra_lvl     : std_logic_vector(7 downto 0);
+signal cia2_prb_lvl     : std_logic_vector(7 downto 0);
+signal cia2_ddra_lvl    : std_logic_vector(7 downto 0);
+signal cia2_ddrb_lvl    : std_logic_vector(7 downto 0);
 -- v232 last $D019 write value
 signal d019_last_val_r  : std_logic_vector(7 downto 0) := (others => '0');
 -- v234 $D019 read-side probes
@@ -1175,7 +1336,18 @@ signal dbg_dbr_816_i  : unsigned(7 downto 0);
 signal supercpu_en_prev  : std_logic := '0';                            -- rising-edge detect on supercpu_en
 signal scpu_rom_vis      : std_logic := '1';                            -- '1' = SuperCPU ROM at $E000-$FFFF (Phase C uses)
 signal scpu_speed_1mhz   : std_logic := '0';                            -- $D07A=1, $D07B=0
+signal scpu_speed_reg_written : std_logic := '0';                       -- '1' once software writes $D07A/$D07B/$D079; gates emu-mode turbo so the default (Lorenz/BASIC, which never touch it) stays 1MHz
+signal emu_serial_throttle    : std_logic := '0';                       -- '1' while emu-mode PC is in the KERNAL IEC serial routines (pages $ED/$EE) -> force 1MHz
 signal scpu_sys_1mhz     : std_logic := '0';                            -- $D072=1, $D073=0
+signal scpu_force_1mhz   : std_logic := '0';                            -- = scpu_speed_1mhz OR scpu_sys_1mhz OR cia2_throttle_active
+-- Problem C (Codex 2026-05-27): per-access CIA2 auto-throttle. Whenever
+-- the CPU touches $DD00-$DDFF and supercpu_en is on, hold the 1MHz
+-- throttle for N clk32 cycles so KERNAL's IEC byte-receive loop at
+-- $EEAF gets stock-CIA2 timing without requiring software to set $D072.
+-- Fixes MCP+LOAD wedge (PC stuck at $00:$E5D5, IRQ counter frozen, see
+-- memory btest_passthrough_breaks_boot for diagnostic confirmation).
+signal cia2_throttle_active : std_logic := '0';
+signal cia2_throttle_cnt    : unsigned(6 downto 0) := (others => '0');   -- 7-bit: 0..127 clk32 cycles (1..4 1MHz periods)
 signal scpu_regs_enabled : std_logic := '1';                            -- $D07E enables, $D07F/$D07D disables
 signal scpu_hwenable     : std_logic := '0';                            -- ANY write to $D07E sets; $D07F/$D07D clears
 signal scpu_bootmap      : std_logic := '1';                            -- v343 retry: bootmap on at reset (kickstart needs it)
@@ -1189,6 +1361,16 @@ signal scpu_bootmap      : std_logic := '1';                            -- v343 
 -- $F0-$FE with copied ROM code (49+98+67 JMLs to $FC/$F5/$F4 hit empty
 -- SuperRAM and spin in $00:$284A loop at runtime).
 signal scpu_optim_mode   : unsigned(1 downto 0) := "11";                -- $D074-$D077 select; "11" = no optimization
+-- Bug 3 (firmware_correctness_plan.md Stage 1): SIMM-extent registers
+-- $D27C-$D27F are writable by the kickstart's STZ at $F8:$81EB-$81F0.
+-- Real HW exposes these as the available-RAM extent so software can size
+-- itself. Reset defaults match the prior hardcoded read constants so any
+-- consumer that polls them before the kickstart writes sees the same
+-- "$02-$F6 = SuperRAM bank $02..$F5" geometry the v347 build advertised.
+signal scpu_simm_27c     : unsigned(7 downto 0) := x"00";                -- first available page low
+signal scpu_simm_27d     : unsigned(7 downto 0) := x"02";                -- first available page bank
+signal scpu_simm_27e     : unsigned(7 downto 0) := x"00";                -- last+1 page low
+signal scpu_simm_27f     : unsigned(7 downto 0) := x"F6";                -- last+1 page bank
 -- Phase 5 (WriteSmart + write buffer drain) — architectural gap analysis.
 --
 -- Real CMD SuperCPU has 128KB on-board SRAM + 1-byte write buffer that
@@ -1284,6 +1466,24 @@ signal cia2_pao     : unsigned(7 downto 0);
 signal cia2_pbi     : unsigned(7 downto 0);
 signal cia2_pbo     : unsigned(7 downto 0);
 signal cia2_pbe     : unsigned(7 downto 0);
+
+-- CIA2 write latch+replay (Codex 2026-05-27): the v13g cia2_write_safe
+-- gate keeps cs_n='0' for ~2 clk32 around the bridge access window, but
+-- in MCP mode the actual CIA write-sample edge (rising clk32 at end of
+-- CYCLE_CPUD interval where phi2_n=enableCia_n='1') can miss that window
+-- entirely. mos6526.v:123 latches on `wr = phi2_n & !cs_n & !rw` at
+-- posedge clk → cs_n must be '0' during the CYCLE_CPUD interval. We
+-- capture the write into pending regs whenever cs_cia2+cpuWe+write_safe
+-- is true, then replay (fire) at sysCycle=CYCLE_CPUC so cs_n is held
+-- low for the full CYCLE_CPUD interval.
+signal cia2_wr_pending : std_logic := '0';
+signal cia2_wr_fire    : std_logic := '0';
+signal cia2_wr_rs      : unsigned(3 downto 0) := (others => '0');
+signal cia2_wr_do      : unsigned(7 downto 0) := (others => '0');
+signal cia2_cs_n       : std_logic;
+signal cia2_rw_q       : std_logic;
+signal cia2_rs_q       : unsigned(3 downto 0);
+signal cia2_db_q       : unsigned(7 downto 0);
 
 signal todclk       : std_logic;
 
@@ -1386,9 +1586,20 @@ component mos6526
 		sp_out        : out std_logic;
 		cnt_in        : in  std_logic;
 		cnt_out       : out std_logic;
-		irq_n         : out std_logic
+		irq_n         : out std_logic;
+		dbg_imr       : out std_logic_vector(4 downto 0);
+		dbg_cra       : out std_logic_vector(7 downto 0);
+		-- Option G (2026-05-25): CIA port + DDR taps for IEC phantom-write probe
+		dbg_pra       : out std_logic_vector(7 downto 0);
+		dbg_prb       : out std_logic_vector(7 downto 0);
+		dbg_ddra      : out std_logic_vector(7 downto 0);
+		dbg_ddrb      : out std_logic_vector(7 downto 0);
+		-- mb-probe-003 (2026-05-26): Timer A + ICR internal state
+		dbg_timer_a       : out std_logic_vector(15 downto 0);
+		dbg_timer_a_latch : out std_logic_vector(15 downto 0);
+		dbg_icr           : out std_logic_vector(4 downto 0)
 	);
-end component; 
+end component;
 
 begin
 
@@ -1476,6 +1687,22 @@ begin
 		end case;
 	end if;
 end process;
+
+-- v13g (2026-05-25): 1-cycle delayed vpa/vda for the CIA2 write gate.
+-- The combinational cia2_write_safe widens the "safe to write" window
+-- by 1 clk_sys cycle on each side of the vpa/vda transitions, so CIA2
+-- IEC edge-timing-critical writes don't fall on the gate's edges.
+-- Between bridge requests (vpa/vda low for many cycles), the gate
+-- still blocks phantom writes — a 1-cycle widening is far smaller
+-- than the inter-request gap.
+process(clk32) begin
+	if rising_edge(clk32) then
+		vpa_816_d1 <= vpa_816;
+		vda_816_d1 <= vda_816;
+	end if;
+end process;
+
+cia2_write_safe <= vpa_816 or vda_816 or vpa_816_d1 or vda_816_d1;
 
 -- -----------------------------------------------------------------------
 -- Color RAM
@@ -1676,14 +1903,26 @@ cpuDi <= scpu_dos_ext_mode
          --
          -- Intentionally NOT gated on scpu_regs_enabled — real HW SRAM
          -- is permanently present, not subject to $D07E hwenable.
-         x"00"
-            when (supercpu_en = '1' and addr_hi_816 = x"00" and cs_vic = '1' and cpuAddr(11 downto 0) = x"27C") else
-         x"02"
-            when (supercpu_en = '1' and addr_hi_816 = x"00" and cs_vic = '1' and cpuAddr(11 downto 0) = x"27D") else
-         x"00"
-            when (supercpu_en = '1' and addr_hi_816 = x"00" and cs_vic = '1' and cpuAddr(11 downto 0) = x"27E") else
-         x"F6"
-            when (supercpu_en = '1' and addr_hi_816 = x"00" and cs_vic = '1' and cpuAddr(11 downto 0) = x"27F") else
+         -- Bug 3 (firmware_correctness_plan.md Stage 1): writable.
+         -- Kickstart's STZ at $F8:$81EB-$81F0 updates these; the prior
+         -- hardcoded read constants ignored those writes. The 16-bit
+         -- `cpuAddr_816` compare (vs `cs_vic + cpuAddr(11:0)`) matches
+         -- the working pattern used by the native-vector intercepts
+         -- below — the cs_vic-gated clauses at lines 1842-1860 are dead
+         -- code on the 65C816 path (memory cs_vic_gated_scpu_reg_reads_are_dead).
+         -- Empirically verified by the bridge-side data-latch diagnostic
+         -- in RBF md5 0a8490a5 (commit 81af800f91-dirty): kickstart's
+         -- $F8:$8116 SBC $D27D read sees bus_di_in = $02 at the ack
+         -- edge — i.e. these clauses fire. See memory
+         -- bug3_outer_mux_actually_works.
+         scpu_simm_27c
+            when (supercpu_en = '1' and addr_hi_816 = x"00" and cpuAddr_816 = x"D27C") else
+         scpu_simm_27d
+            when (supercpu_en = '1' and addr_hi_816 = x"00" and cpuAddr_816 = x"D27D") else
+         scpu_simm_27e
+            when (supercpu_en = '1' and addr_hi_816 = x"00" and cpuAddr_816 = x"D27E") else
+         scpu_simm_27f
+            when (supercpu_en = '1' and addr_hi_816 = x"00" and cpuAddr_816 = x"D27F") else
          -- v285 — Native vector intercept + RTI sink (mini SCPU ROM stub).
          --
          -- All native vectors at $00:$FFE4..$FFEF point to $00:$FF00, which
@@ -2070,8 +2309,32 @@ cpuDi <= scpu_dos_ext_mode
          -- v345d (no gate) regressed Doom because scpu64.mif is 60% $FF
          -- padding; bank-$FF reads fetched $FF → SBC long,X chain → state
          -- corruption. Full analysis: docs/v345e_fix_plan.md.
+         --
+         -- v347/Phase 3 (2026-05-26 — Codex Fourth Option): retain only the
+         -- $F8:$8147 synthesised RTL. The $8148 entry-bypass is REMOVED so
+         -- the kickstart's SIMM-detection JSL at $F8:$810E now reaches the
+         -- real scan; c64.sv's simm_detect_active remaps bank $F6/$F7 to
+         -- $02/$03 during the scan so the alias-loop CMPs at $F8:$81A9-$81D5
+         -- observe the expected SIMM aliasing.
+         --
+         -- The $8147 clause stays because XCE at $8146 switches to emu mode
+         -- BEFORE the $8147 opcode fetch; in emu mode with bootmap='0' the
+         -- bank-$F8 fetch otherwise falls through to ramDin = uninit SDRAM
+         -- = $00 = BRK. Genuine EPROM byte IS $6B (RTL), so the synthesis
+         -- here is non-spoofing.
+         x"6B" when (supercpu_en = '1' and addr_hi_816 = x"F8"
+                     and (cpuAddr = x"8147" or cpuAddr = x"8148")
+                     and cpuWe = '0') else
+         -- v346 (2026-05-26): widen carve-out so native-mode SCPU at
+         -- bank $F8 keeps fetching from EPROM (cpuDi_raw → buslogic →
+         -- scpuRomData) even after kickstart clears bootmap via STA
+         -- $D07E. Needed by the v347 bypass path: the kickstart
+         -- continuation at $F8:$8112-$8147 (post-RTL synthesis) still
+         -- runs in native mode with bootmap='0' and must read real
+         -- EPROM bytes, not uninit SDRAM.
          ramDin when (supercpu_en = '1' and addr_hi_816 /= x"00"
-                     and not (scpu_bootmap = '1' and unsigned(addr_hi_816) >= x"F8")) else
+                     and not (scpu_bootmap = '1' and unsigned(addr_hi_816) >= x"F8")
+                     and not (emu_mode_816_i = '0' and addr_hi_816 = x"F8")) else
          cpuDi_raw;
 
 -- ----------------------------------------------------------------------
@@ -2086,20 +2349,30 @@ begin
 		if reset = '1' or (supercpu_en = '1' and supercpu_en_prev = '0') then
 			scpu_rom_vis      <= '1';
 			scpu_speed_1mhz   <= '0';
+			scpu_speed_reg_written <= '0';
 			scpu_sys_1mhz     <= '0';
 			scpu_regs_enabled <= '1';
 			scpu_hwenable     <= '0';
-			-- v345e/g (2026-05-15): bootmap='0' default. v345f tried bootmap='1'
-			-- with the cpuDi mux gate, but kickstart wedged mid-flight: once
-			-- kickstart clears bootmap via STA $D07E, the gate cuts $F8+ reads
-			-- to ramDin while kickstart is still executing at $F8:$80FA+ →
-			-- BRK → SP runaway, KERNAL never inits $0314 vectors (UART shows
-			-- VW>>AC and SP descending from $D82D to $D5D1). Restoring '0'
-			-- keeps the v345e behaviour: Tier3 mirror PASS (green border),
-			-- vanilla BASIC READY clean, Doom CPU healthy in JIT (PC at
-			-- $2C:$3xxx, M ring $0D6C IRQ handler) but DD00 stuck $02 / black
-			-- screen — bursty IRQ pattern suggests only CIA1 timer fires,
-			-- not raster IRQ. Separate investigation needed.
+			-- v347 (2026-05-26): bootmap='1' at reset. v345f's failure mode
+			-- (bootmap='1' + STA $D07E mid-kickstart cuts EPROM exposure →
+			-- BRK → SP runaway) is now covered by the v347 cpuDi bypass at
+			-- $F8:$8148 (above) PLUS the v346 native-mode bank-$F8 carve-out
+			-- in the ramDin gate. With bootmap='1' at reset, the CPU fetches
+			-- 2026-05-28: reverted to '0' — v347's bootmap='1' at reset
+			-- causes the kickstart to run on every reset, including the
+			-- PRG-load reset_wait (c64.sv:429-437, 100000-cycle window for
+			-- SCPU PRGs). During that window, the kickstart's MVN
+			-- ($F8:$0100→$01:$0100-$60FF, mirrored to bank $00 via
+			-- bank01_mirror_to_00) OVERWRITES the just-injected PRG at
+			-- $0801. Doom MGL autoload regression Bug B was caused by
+			-- exactly this — confirmed empirically: aafa4a4-CLEAN
+			-- (bootmap='0' default) streams Doom; HEAD (bootmap='1') does
+			-- not. Per v348 commit message: "Doom regression is upstream
+			-- of Phase 3 — caused by the kickstart running at all".
+			-- LKG 8a7489ef predates v347 and used bootmap='0' default —
+			-- this restores that. v347 $F8:$8147/$8148 bypass + widened
+			-- bank-$F8 carve-out are retained, harmless when kickstart
+			-- doesn't run.
 			scpu_bootmap      <= '0';
 			scpu_optim_mode   <= "11";
 			scpu_irq_tramp_installed <= '0';
@@ -2107,6 +2380,13 @@ begin
 			scpu_nmi_vec_lo   <= x"00";
 			scpu_nmi_vec_hi   <= x"FF";
 			scpu_dos_ext_mode <= x"00";  -- Phase 6: DOS extension disabled at reset
+			-- Bug 3: SIMM-extent reset defaults match the previously
+			-- hardcoded read constants so a poll before any kickstart
+			-- write sees identical geometry.
+			scpu_simm_27c     <= x"00";
+			scpu_simm_27d     <= x"02";
+			scpu_simm_27e     <= x"00";
+			scpu_simm_27f     <= x"F6";
 			-- Phase 3 — native vector defaults: all → $00:$FF00 (RTI sink).
 			-- Matches the prior hardcoded intercept pattern exactly so
 			-- cold-boot behaviour before EPROM kickstart is unchanged.
@@ -2136,8 +2416,10 @@ begin
 				scpu_regs_enabled <= '0';
 			elsif cpuAddr = x"D07A" then
 				scpu_speed_1mhz <= '1';
+				scpu_speed_reg_written <= '1';
 			elsif cpuAddr = x"D07B" or cpuAddr = x"D079" then
 				scpu_speed_1mhz <= '0';
+				scpu_speed_reg_written <= '1';
 			elsif cpuAddr = x"D074" then
 				scpu_optim_mode <= "00";
 			elsif cpuAddr = x"D075" then
@@ -2191,6 +2473,20 @@ begin
 				scpu_nmi_vec_lo <= std_logic_vector(cpuDo);
 			elsif cpuAddr = x"FFEB" then
 				scpu_nmi_vec_hi <= std_logic_vector(cpuDo);
+			end if;
+			-- Bug 3 (firmware_correctness_plan.md Stage 1): SIMM-extent
+			-- registers. Kickstart STZ at $F8:$81EB-$81F0 writes $00 to
+			-- all four; later boot code may write configured values. No
+			-- hwenable gate — real HW exposes SRAM extent regs as
+			-- always-on (matches the symmetric ungated read path above).
+			if cpuAddr = x"D27C" then
+				scpu_simm_27c <= cpuDo;
+			elsif cpuAddr = x"D27D" then
+				scpu_simm_27d <= cpuDo;
+			elsif cpuAddr = x"D27E" then
+				scpu_simm_27e <= cpuDo;
+			elsif cpuAddr = x"D27F" then
+				scpu_simm_27f <= cpuDo;
 			end if;
 			-- Phase 3 — writable native vectors. EPROM kickstart writes
 			-- handler addresses to $00:$FFE4..$FFEF during cold boot;
@@ -2455,6 +2751,13 @@ port map (
 -- -----------------------------------------------------------------------
 -- CIAs
 -- -----------------------------------------------------------------------
+-- v13d (2026-05-24): cs_cia1 gated ONLY for WRITES (cpuWe=1). Read path
+-- is preserved exactly, so KERNAL polling/timing reads of CIA registers
+-- are unaffected. Writes require an active CPU access (vpa OR vda) — this
+-- blocks the phantom-write seen in v12b_mcp where stale cpu_req_we_reg
+-- caused multi-strobe writes to $DC0D between requests.
+-- (v13b full-gating broke IEC; v13c CIA1-only-full broke at different
+-- PC range; this targeted write-only gating is the surgical attempt.)
 cia1: mos6526
 port map (
 	clk => clk32,
@@ -2462,7 +2765,16 @@ port map (
 	phi2_p => enableCia_p,
 	phi2_n => enableCia_n,
 	res_n => not reset,
-	cs_n => not cs_cia1,
+	-- v13d (2026-05-25): write-only gate. Reads ungated (cpuWe=0 → not
+	-- cpuWe='1' → cs always asserted on cs_cia1). Writes require vpa OR
+	-- vda active (= bridge has a real CPU request in flight). Blocks
+	-- phantom $DC0D writes from the "between requests" window in the
+	-- MCP bridge (see [[v12b-mcp-phantom-write-confirmed-2026-05-24]]).
+	-- v13e tried the same gate on CIA2 and broke IEC; v13f tried
+	-- bridge-level gating and wedged CPU at PC=$FCD1. v13d remains the
+	-- best-known partial fix: LOAD"$",8 works, LOAD"*",8,1 wedges
+	-- (CIA2 still vulnerable).
+	cs_n => not (cs_cia1 and (not cpuWe or vpa_816 or vda_816)),
 	rw => not cpuWe,
 
 	rs => cpuAddr(3 downto 0),
@@ -2482,8 +2794,54 @@ port map (
 
 	tod => todclk,
 
-	irq_n => irq_cia1
+	irq_n => irq_cia1,
+	dbg_imr => cia1_imr_lvl,
+	dbg_cra => cia1_cra_lvl,
+	dbg_pra => open,
+	dbg_prb => open,
+	dbg_ddra => open,
+	dbg_ddrb => open,
+	-- mb-probe-003: Timer A + ICR internal taps on CIA1 only.
+	dbg_timer_a       => cia1_timer_a_lvl,
+	dbg_timer_a_latch => cia1_timer_a_latch_lvl,
+	dbg_icr           => cia1_icr_lvl
 );
+
+-- v14 (Codex 2026-05-27): CIA2 write latch+replay. The v13g widened
+-- write_safe gate kept cs_n='0' for the bridge access window, but in
+-- MCP mode the bridge's vpa/vda window can fall entirely outside the
+-- one-clk32 CYCLE_CPUD interval where enableCia_n is high. The CIA
+-- latches writes on `wr = phi2_n & !cs_n & !rw` at posedge clk
+-- (mos6526.v:123); if cs_n is high during CYCLE_CPUD, the write is
+-- dropped. We now latch the write request into cia2_wr_pending when
+-- cs_cia2+cpuWe+write_safe is true, then fire it deterministically at
+-- sysCycle=CYCLE_CPUC so cs_cia2_n is asserted for the entire CYCLE_CPUD
+-- interval. Reads remain ungated.
+process(clk32) begin
+	if rising_edge(clk32) then
+		cia2_wr_fire <= '0';
+		if reset = '1' then
+			cia2_wr_pending <= '0';
+		else
+			if cs_cia2 = '1' and cpuWe = '1' and cia2_write_safe = '1'
+			   and cia2_wr_pending = '0' then
+				cia2_wr_pending <= '1';
+				cia2_wr_rs      <= cpuAddr(3 downto 0);
+				cia2_wr_do      <= cpuDo;
+			end if;
+			if sysCycle = CYCLE_CPUC and cia2_wr_pending = '1' then
+				cia2_wr_fire    <= '1';
+				cia2_wr_pending <= '0';
+			end if;
+		end if;
+	end if;
+end process;
+
+cia2_cs_n <= '0' when cia2_wr_fire = '1'
+                  or (cs_cia2 = '1' and cpuWe = '0') else '1';
+cia2_rw_q <= '0' when cia2_wr_fire = '1' else not cpuWe;
+cia2_rs_q <= cia2_wr_rs when cia2_wr_fire = '1' else cpuAddr(3 downto 0);
+cia2_db_q <= cia2_wr_do when cia2_wr_fire = '1' else cpuDo;
 
 cia2: mos6526
 port map (
@@ -2492,11 +2850,11 @@ port map (
 	phi2_p => enableCia_p,
 	phi2_n => enableCia_n,
 	res_n => not reset,
-	cs_n => not cs_cia2,
-	rw => not cpuWe,
+	cs_n => cia2_cs_n,
+	rw => cia2_rw_q,
 
-	rs => cpuAddr(3 downto 0),
-	db_in => cpuDo,
+	rs => cia2_rs_q,
+	db_in => cia2_db_q,
 	db_out => cia2Do,
 
 	pa_in => cia2_pai and cia2_pao,
@@ -2515,7 +2873,18 @@ port map (
 
 	tod => todclk,
 
-	irq_n => irq_cia2
+	irq_n => irq_cia2,
+	dbg_imr => cia2_imr_lvl,
+	dbg_cra => cia2_cra_lvl,
+	dbg_pra => cia2_pra_lvl,
+	dbg_prb => cia2_prb_lvl,
+	dbg_ddra => cia2_ddra_lvl,
+	dbg_ddrb => cia2_ddrb_lvl,
+	-- mb-probe-003: CIA2 internal taps not currently routed to UART
+	-- (only CIA1 Timer A is suspect for the wedge).
+	dbg_timer_a       => open,
+	dbg_timer_a_latch => open,
+	dbg_icr           => open
 );
 
 serialBus: process(clk32)
@@ -2614,26 +2983,39 @@ port map (
 
 cpu_65c816_inst: entity work.cpu_65c816
 port map (
-	clk => clk32,
+	clk => clk_cpu,
 	reset => reset,
-	enable => enableCpu_816,
+	-- F.3' enable CDC fix (2026-05-24): drive enable from the bridge's
+	-- cpu_enable_out. In passthrough mode (EFF_BRIDGE_ACTIVE='0') the
+	-- bridge passes enableCpu_816 through unchanged → bit-identical to
+	-- baseline. In MCP mode (EFF_BRIDGE_ACTIVE='1') the bridge fires
+	-- cpu_enable on the same clk_cpu edge it releases cpu_rdy, so the
+	-- CPU sees EN=RDY AND CE true simultaneously (project_f3_mcp_
+	-- data_path_broken_on_hw_2026_05_24.md root cause). Verified at
+	-- RATIO=1/2/3 in sim/scpu_async_bridge_tb/cpu_in_bridge_tb.vhd.
+	enable => cpu816_enable_to_cpu,
 	nmi_n => irq_cia2 and nmi_n,
 	nmi_ack => nmi_ack_816,
 	irq_n => irq_cia1 and irq_vic and irq_n and irq_ext_n,
-	rdy => baLoc,
+	-- F.diag fix (2026-05-22): rdy is the AND of baLoc (VIC badline stall,
+	-- load-bearing per Phase 8 comment above) and the bridge's MCP stall.
+	-- Pre-bridge code wired this directly to baLoc; bridging through the
+	-- bridge alone (with cpu_rdy_out <= '1' at BRIDGE_ACTIVE='0') broke
+	-- the badline stall and caused $AB-on-every-read memory corruption.
+	rdy => baLoc and cpu816_rdy_to_cpu,
 
-	di => cpuDi,
-	addr => cpuAddr_816,
-	do => cpuDo_816,
-	we => cpuWe_816,
+	di => cpu816_di_to_cpu,
+	addr => cpu816_addr_raw,
+	do => cpu816_do_raw,
+	we => cpu816_we_raw,
 
 	diIO => cpuIO_816(7) & cpuIO_816(6) & cpuIO_816(5) & cass_sense & cpuIO_816(3) & "111",
 	doIO => cpuIO_816,
 
-	addr_hi        => addr_hi_816,
+	addr_hi        => cpu816_addr_hi_raw,
 	emulation_mode => emu_mode_816_i,
-	vpa            => vpa_816,
-	vda            => vda_816,
+	vpa            => cpu816_vpa_raw,
+	vda            => cpu816_vda_raw,
 
 	dbg_pc    => dbg_pc_816_i,
 	dbg_sp    => dbg_sp_816_i,
@@ -2645,6 +3027,122 @@ port map (
 	dbg_y     => dbg_y_816_i,
 	dbg_d     => open,
 	dbg_state => open
+);
+
+-- D4.2 (2026-05-21): CACHE_ACTIVE='1' wedges KERNAL with $AB on every ZP
+-- read across FOUR different cache patterns; rolled back, scaffolding
+-- preserved. Phase F.5 revisits once the F.1 MCP rewrite collapses the
+-- cpu_di mux topology. See project_bridge_cache_d4_2_wedge.md.
+--
+-- Phase F.1 (2026-05-21): bridge rewritten to MCP / word-synchronizer
+-- handshake per docs/async_bridge_mcp_handshake_plan.md. Port renamed
+-- bus_rdy_in -> bus_ack_pulse_in (single-cycle clk_sys pulse, not level)
+-- and wired to enableCpu_816 — the arbiter's CPU-slot pulse, which IS
+-- the cycle the CPU latches cpuDi. With BRIDGE_ACTIVE='0' the new MCP
+-- FSM is dead-output (cpu_di_out muxes to bus_di_in passthrough),
+-- preserving baseline behavior bit-for-bit.
+scpu_async_bridge_inst: entity work.scpu_async_bridge
+generic map (
+	-- F.3' enable retry 2026-05-24: bridge's cpu_enable_out now aligned
+	-- with cpu_rdy_out release on the same clk_cpu edge, so EN=RDY AND CE
+	-- both true simultaneously. Validated at RATIO=1/2/3 in sim with real
+	-- P65C816 (sim/scpu_async_bridge_tb/cpu_in_bridge_tb.vhd). EFF_BRIDGE_
+	-- ACTIVE = '1' AND NOT '0' = '1' → MCP path drives all CPU-side outputs.
+	BRIDGE_ACTIVE          => '1',
+	CACHE_ACTIVE           => '0',
+	-- v8 IEC fix (2026-05-24, RBF b1aceea1): SAME_CLOCK_PASSTHROUGH='1'
+	-- disables the MCP path entirely (EFF_BRIDGE_ACTIVE = '1' AND NOT
+	-- '1' = '0' → pure passthrough). Confirmed by hardware test:
+	-- LOAD"$",8 → SEARCHING FOR $ → LOADING → READY (was wedge at
+	-- $EEAC under v7 MCP-active + throttle), and LOAD"*",8,1 also
+	-- completes successfully both at native turbo AND with $D072
+	-- throttle. The MCP path's vpa/vda hold-for-roundtrip was breaking
+	-- CIA2 reads in the IEC byte-receive loop (see project memory
+	-- project_v8_passthrough_iec_fix_2026_05_24.md).
+	--
+	-- MCP path provides ZERO speedup at clk_cpu=clk_sys (the bridge
+	-- only matters for cross-domain CDC at clk_cpu=64MHz). So flipping
+	-- to passthrough is the strict win until clk_cpu=64MHz revival.
+	-- The bridge code is preserved intact: setting SAME_CLOCK_PASSTHROUGH
+	-- back to '0' re-arms MCP — keep that for the future 64MHz path.
+	--
+	-- $D072/$D07A throttle stays effective in passthrough because it
+	-- gates cpu_cyc → enableCpu_816, which now drives cpu_enable_out
+	-- directly via bus_ack_pulse_in.
+	-- 2026-05-25: passthrough mode (MCP disabled) to test whether v13d
+	-- CIA1 + v13g CIA2 cs-gates work correctly without MCP. Disambiguates
+	-- whether remaining LOAD"*" wedge is MCP-specific or affects passthrough.
+	-- 2026-05-26 (mb-probe-001 result): re-enabled MCP on top of Option (a)
+	-- silicon and ran milestone-b probe (FS/DI/RQ/AK/VF). MCP wedge
+	-- reproduces identically: CIA1 IF/C1 frozen → irq_n stuck low → ICR
+	-- never cleared. Race α (PC byte-aliasing) FALSIFIED. Race β (RQ-AK
+	-- divergence) NOT discriminable because both saturated at $FFFF before
+	-- first vblank sample. FS=IDLE/WAIT_ACK split ~50/50, not stuck at 2.
+	-- 2026-05-26 (mb-probe-002, Codex Design 3 build): flipping back to '0'
+	-- to re-engage MCP path so the v2 vblank-snapped bridge probes
+	-- (RQ/AK wrapping, WD dwell-max, FL activity flags, GM gap-max) can
+	-- actually observe the wedge. v1's saturating counters maxed out at
+	-- $FFFF before the first vblank sample; v2 fixes that with source-
+	-- domain snapshot + vblank-rise capture. REMEMBER TO REVERT TO '1'
+	-- BEFORE MERGING if MCP debug is incomplete (see Codex review for
+	-- the rationale on snapshot-before-case ordering).
+	-- 2026-05-28: reverted to '1' (LKG 18167a5 behavior). MCP path was
+	-- the only difference between LKG's known-good Doom autoload and
+	-- my fix-stacked HEAD build that still wedged at REU C0500. The
+	-- 851-line bridge+sid_iec changes between LKG and HEAD include MCP
+	-- activation in d673dd6; with bootmap='0' at reset, kickstart no
+	-- longer runs so boot doesn't depend on MCP. Passthrough='1' makes
+	-- EFF_BRIDGE_ACTIVE=0 → CPU runs at full speed on clk_sys directly,
+	-- bypassing the F.3' CDC bridge that was wedging Doom's REU FETCH
+	-- chain. Tradeoff: loses observability of the kickstart's irq_n-stuck
+	-- mechanism — but kickstart isn't running anymore, so that's moot.
+	SAME_CLOCK_PASSTHROUGH => '1'
+)
+port map (
+	clk_cpu        => clk_cpu,
+	clk_sys        => clk32,
+	reset          => reset,
+
+	cpu_addr_in    => cpu816_addr_raw,
+	cpu_addr_hi_in => cpu816_addr_hi_raw,
+	cpu_do_in      => cpu816_do_raw,
+	cpu_we_in      => cpu816_we_raw,
+	cpu_vpa_in     => cpu816_vpa_raw,
+	cpu_vda_in     => cpu816_vda_raw,
+	cpu_di_out     => cpu816_di_to_cpu,
+	cpu_rdy_out    => cpu816_rdy_to_cpu,
+	cpu_enable_out => cpu816_enable_to_cpu,
+
+	bus_addr_out     => cpuAddr_816,
+	bus_addr_hi_out  => addr_hi_816,
+	bus_do_out       => cpuDo_816,
+	bus_we_out       => cpuWe_816,
+	bus_vpa_out      => vpa_816,
+	bus_vda_out      => vda_816,
+	bus_di_in        => cpuDi,
+	bus_ack_pulse_in => enableCpu_816,
+	-- F.3' arbiter prefetch strobe — combinational cpu_cyc fires
+	-- 2 clk_sys ahead of enableCpu_816 (= 4 clk_cpu at 2:1 ratio).
+	-- Wired now so the port exists, but unused until F.3' enables
+	-- the MCP path (BRIDGE_ACTIVE='1' + SAME_CLOCK_PASSTHROUGH='0').
+	bus_request_strobe_in => cpu_cyc,
+
+	dbg_is_slow      => cpu816_dbg_is_slow,
+
+	-- Milestone B (2026-05-25): bridge-internal UART probes.
+	dbg_fsm_state           => cpu816_dbg_fsm_state,
+	dbg_last_bus_di         => cpu816_dbg_last_bus_di,
+	dbg_req_count           => cpu816_dbg_req_count,
+	dbg_ack_count           => cpu816_dbg_ack_count,
+	dbg_irq_vec_fetch_count => cpu816_dbg_vec_fetch_count,
+	-- Milestone B v2 (2026-05-26 — Codex Design 3): vblank-snapped probes.
+	dbg_wait_dwell_max      => cpu816_dbg_wait_dwell_max,
+	dbg_activity_flags      => cpu816_dbg_activity_flags,
+	dbg_gap_max             => cpu816_dbg_gap_max,
+	-- vSync_sig is the clk_sys-domain vblank rising edge (PAL ~50Hz /
+	-- NTSC ~60Hz). The bridge 3-FF syncs it into clk_cpu and
+	-- rising-edge-detects to trigger the per-frame snapshot.
+	dbg_vblank_sys_in       => vSync_sig
 );
 
 -- CPU-output mux: select active CPU's outputs.
@@ -2660,6 +3158,10 @@ nmi_ack     <= nmi_ack_816  when supercpu_en = '1' else nmi_ack_6510;
 supercpu_bank <= std_logic_vector(addr_hi_816)         when supercpu_en = '1' else x"00";
 emu_mode_816  <= emu_mode_816_i                        when supercpu_en = '1' else '1';
 cpu_has_bus   <= cpuHasBus;
+-- Milestone A Option (b) (2026-05-26): export the internal scpu_fast_path
+-- signal so c64.sv can wire it into sdram_pm.v's HIT gate. Driven from
+-- the existing internal definition further down (line ~2974).
+scpu_fast_path_o <= scpu_fast_path;
 
 cass_motor <= cpuIO(5);
 cass_write <= cpuIO(3);
@@ -2682,6 +3184,35 @@ scpu_fast_path <= '1' when supercpu_en = '1'
                        and cs_io = '0'
                        and dma_active = '0' else '0';
 
+-- Milestone A Build C HIT/MISS predictor (2026-05-25). Combinational
+-- comparison against the row register updated below in the clk32 process.
+-- Decoded address bits mirror sdram_pm.v's slicing:
+--   bank = sdram_addr_25[22:21]
+--   row  = sdram_addr_25[20:8]
+-- For the SCPU long-mode path the upstream 25-bit address is
+-- {1'b1, addr_hi_816, systemAddr} (matching scpu_sdram_addr in c64.sv when
+-- supercpu_enable && supercpu_bank != $00). For bank-$00 / 6510 / vanilla
+-- the upstream is {1'b0, 8'b0, systemAddr} (cart_addr collapses to
+-- systemAddr's 16-bit address with the cart-region prefix). The two cases
+-- have different bank/row layouts, so the predictor is INTENTIONALLY
+-- conservative: only mark HIT when (a) the predictor was last updated for
+-- the SAME path class AND (b) the bank+row bits actually match. Path-class
+-- transitions invalidate the row (handled in the clk32 process below).
+-- 2026-05-28: predictor force-disabled. Per session_handoff §5, the
+-- dual-tracker (sdram_pm.v last_row_valid vs this sdram_pred_valid) can
+-- disagree across the refresh→VIC0 window — when sdram_pm closes the row
+-- on a non-fast_path MISS but sdram_pred_valid stays high until CYCLE_VIC0,
+-- the arbiter trusts HIT (busy_cnt=001) while sdram_pm executes MISS
+-- (~8 clk64), so the CPU latches stale data. This caused Doom autoload's
+-- REU→SuperRAM transfer to corrupt mid-stream → BRK $00:000A. Forcing
+-- hit_pred='0' makes the arbiter always use MISS budget (busy_cnt=011),
+-- bit-identical to Build B / pre-829ee06. Slight perf cost (~2-4 clk64
+-- per CPU access) but Doom runs.
+sdram_hit_pred <= '0';
+
+-- Step 7b (2026-05-23): no extra combinational helper needed —
+-- alt_fire_r2 reuses scpu_fast_path directly (already SuperRAM-only).
+
 -- Step 2 (2026-05-20): busy-counter backpressure infrastructure.
 -- Main-slot terms gated on sdram_busy='0'. With Build B's 8-clk64 SDRAM
 -- cycle, the counter is 0 at every CPU0/4/8/C boundary, so this gate is
@@ -2694,12 +3225,67 @@ scpu_fast_path <= '1' when supercpu_en = '1'
 -- propagation when alt-slot inputs are folded into the same LUT. To be
 -- re-investigated together with Step 5 (Build C revival), where the
 -- alt-slot becomes actually useful (cycle=3 clk64, busy_cnt tighter).
+-- 2026-05-24: scpu_force_1mhz throttles cpu_cyc to a single CYCLE_CPUC slot
+-- per 1MHz period when software asserts $D072 (system 1MHz) or $D07A
+-- (SCPU 1MHz). Required so KERNAL IEC byte-receive ($EEAF) gets stock
+-- 1MHz CIA2 timing — without this, LOAD"*",8,1 wedges on the F.3' bridge
+-- (~3MHz effective). Bridge-side change deemed unnecessary: enableCpu_816 =
+-- cpu_cyc_s(1), so gating cpu_cyc here propagates through the bridge ack
+-- pulse naturally and makes the CPU advance at 1MHz with no MCP changes.
+scpu_force_1mhz <= scpu_speed_1mhz or scpu_sys_1mhz or cia2_throttle_active or emu_serial_throttle;
+
+-- Emulation-mode KERNAL serial throttle. Hold the CPU at 1MHz whenever it
+-- executes the stock IEC serial routines (pages $ED/$EE, bank $00) in
+-- emulation mode. Those routines bit-bang the c1541 with CPU-cycle-counted
+-- NOP delays ($ED66-$ED90 send, $EE13 ACPTR receive) that desync the drive
+-- at turbo speed -> $ED5A LOAD wedge. Native mode never runs them (no serial).
+-- This also protects LOAD/SAVE if SCPU-aware software left emulation in fast
+-- mode ($D07B) before a serial transaction. Registered (1 clk32 engage/release
+-- latency is negligible vs the hundreds-of-clk32 serial bit cells).
+process(clk32)
+begin
+	if rising_edge(clk32) then
+		if supercpu_en = '1' and emu_mode_816_i = '1'
+			and cpu_pc_now(23 downto 16) = x"00"
+			and (cpu_pc_now(15 downto 8) = x"ED" or cpu_pc_now(15 downto 8) = x"EE") then
+			emu_serial_throttle <= '1';
+		else
+			emu_serial_throttle <= '0';
+		end if;
+	end if;
+end process;
+
+-- Problem C (Codex 2026-05-27): CIA2 auto-throttle counter. Reloads on any
+-- accepted CPU CIA2 access; counts down on every clk32 otherwise. While
+-- nonzero, scpu_force_1mhz stays asserted so the CPU advances one slot per
+-- 1MHz period. Trigger condition matches Codex's recommendation:
+-- supercpu_en + addr_hi_816=$00 + cs_cia2 + enableCpu_816 (covers both
+-- reads and writes; CIA2 polling reads are the actual wedge mechanism).
+-- N=64 clk32 = 2 1MHz periods after each access. Sweep target if this
+-- proves insufficient: 32/64/128.
+cia2_throttle_active <= '1' when cia2_throttle_cnt /= 0 else '0';
+
+process(clk32)
+begin
+	if rising_edge(clk32) then
+		if reset = '1' then
+			cia2_throttle_cnt <= (others => '0');
+		elsif supercpu_en = '1' and addr_hi_816 = x"00"
+			and cs_cia2 = '1' and enableCpu_816 = '1' then
+			cia2_throttle_cnt <= to_unsigned(64, cia2_throttle_cnt'length);
+		elsif cia2_throttle_cnt /= 0 then
+			cia2_throttle_cnt <= cia2_throttle_cnt - 1;
+		end if;
+	end if;
+end process;
+
 cpu_cyc <= '1' when (sdram_busy = '0' and (
-				(sysCycle = CYCLE_CPU0 and turbo_m(0) = '1' and cs_ram = '1' ) or
-				(sysCycle = CYCLE_CPU4 and turbo_m(1) = '1' and cs_ram = '1' ) or
-				(sysCycle = CYCLE_CPU8 and turbo_m(2) = '1' and cs_ram = '1' ) or
+				(sysCycle = CYCLE_CPU0 and turbo_m(0) = '1' and cs_ram = '1' and scpu_force_1mhz = '0') or
+				(sysCycle = CYCLE_CPU4 and turbo_m(1) = '1' and cs_ram = '1' and scpu_force_1mhz = '0') or
+				(sysCycle = CYCLE_CPU8 and turbo_m(2) = '1' and cs_ram = '1' and scpu_force_1mhz = '0') or
 				(sysCycle = CYCLE_CPUC and (io_enable = '1'  or cs_ram = '1'))
-			)) or alt_fire_r = '1' else '0';
+			)) or (alt_fire_r = '1' and scpu_force_1mhz = '0')
+			   or (alt_fire_r2 = '1' and scpu_force_1mhz = '0') else '0';
 				
 process(clk32)
 begin
@@ -2722,25 +3308,104 @@ begin
 		-- later) sees counter ≠ 0 with Build B → blocked. Counter
 		-- decrement length will be tightened in Step 5 once Build C's
 		-- 3-clk64 HIT path is back.
+		-- Step 6 (Milestone A, 2026-05-22): augment the static decrement
+		-- with an early-clear on the rising edge of the 2-FF synced
+		-- sdram_ready. Static decrement remains the safety floor (cycle-
+		-- accurate for Build B 4-clk32 cycles, prevents permanent wedge
+		-- if ready_sync is stuck). On Build C HIT the synced edge arrives
+		-- earlier than the static expiry and unblocks alt-slot at CPU2.
+		sdram_ready_sync_prev <= sdram_ready_sync(1);
+		-- Milestone A Build C (2026-05-25): HIT-aware preload. When the
+		-- local predictor says the upcoming SDRAM cycle hits an already-
+		-- open row, the cycle is ~3 clk64 instead of ~6; preload "001"
+		-- so the counter clears in ~1 clk32 and the alt-slot at CPU2 can
+		-- fire safely. ready_sync rising-edge early-clear (below) closes
+		-- the rest of the loop for MISS cases. See design doc §3.2 / §4.1.
+		--
+		-- Predictor row register is updated in the same block so the next
+		-- access can hit. Update applies to cs_ram accesses only — the
+		-- I/O and color paths don't go through sdram_pm and shouldn't
+		-- pollute the row state. Cs_ram covers both bank-$00 RAM and
+		-- SuperRAM (via scpu_long_access in fpga64_buslogic.vhd).
 		if cpu_cyc = '1' and cs_ram = '1' then
-			sdram_busy_cnt <= "011";
+			if sdram_hit_pred = '1' then
+				sdram_busy_cnt <= "001";   -- Build C HIT — short reservation
+			else
+				sdram_busy_cnt <= "011";   -- Build B MISS — worst-case floor
+			end if;
+			-- Update the predictor row to whatever this access hit, so
+			-- the next access can HIT against it. The slicing matches
+			-- the comb. predictor above so the next sample sees the row
+			-- it just opened.
+			if scpu_fast_path = '1' then
+				sdram_pred_bank <= addr_hi_816(6 downto 5);
+				sdram_pred_row  <= addr_hi_816(4 downto 0)
+				                 & systemAddr(15 downto 8);
+			else
+				sdram_pred_bank <= "00";
+				sdram_pred_row  <= "00000" & systemAddr(15 downto 8);
+			end if;
+			sdram_pred_valid <= '1';
 		elsif sdram_busy_cnt /= "000" then
-			sdram_busy_cnt <= sdram_busy_cnt - 1;
+			if sdram_ready_sync(1) = '1' and sdram_ready_sync_prev = '0' then
+				sdram_busy_cnt <= "000";
+			else
+				sdram_busy_cnt <= sdram_busy_cnt - 1;
+			end if;
+		end if;
+		-- Refresh invalidates the open row inside sdram_pm.v; the
+		-- predictor must follow. `refresh` is generated on this same
+		-- module elsewhere; for now invalidate on every video VIC0 slot
+		-- to be safe (refresh-issuing windows live in those slots).
+		-- Coarse-grain but never produces false HITs — only drops some
+		-- HITs that would otherwise be safe.
+		if sysCycle = CYCLE_VIC0 then
+			sdram_pred_valid <= '0';
 		end if;
 
 		-- Step 5 trial: latch alt-slot fire decision one clk32 ahead of
 		-- the alt slot itself (at CPU1/5/9/D). cpu_cyc then sees alt-slot
 		-- via a clean register output rather than a combinational LUT
 		-- cluster, avoiding the Step 2 wedge.
-		if (sysCycle = CYCLE_CPU1 or sysCycle = CYCLE_CPU5
-		    or sysCycle = CYCLE_CPU9 or sysCycle = CYCLE_CPUD)
-		   and scpu_fast_path = '1'
-		   and cs_ram = '1'
-		   and sdram_busy = '0' then
-			alt_fire_r <= '1';
-		else
+		-- HARD-GATED OFF 2026-05-23 after controlled-variable measurement
+		-- (RBF a993d7b7 alt_fire_r ON vs RBF 453a3380 both OFF) showed
+		-- bench COUNT-per-PASS bit-identical at ~2575 iter/window:
+		-- Step 5 alt_fire_r contributes 0% on Build B because the
+		-- SDRAM cycle (~4 clk32) is too long for any alt-slot fire to
+		-- be safe. Restore + retry on Build C's ~3-clk32 page-mode SDRAM.
+		-- See project_alt_fire_r_dead_on_buildB_2026_05_23.md in memory.
+		--if (sysCycle = CYCLE_CPU1 or sysCycle = CYCLE_CPU5
+		--    or sysCycle = CYCLE_CPU9 or sysCycle = CYCLE_CPUD)
+		--   and scpu_fast_path = '1'
+		--   and cs_ram = '1'
+		--   and sdram_busy = '0' then
+		--	alt_fire_r <= '1';
+		--else
 			alt_fire_r <= '0';
-		end if;
+		--end if;
+
+		-- Step 7b (2026-05-23): SuperRAM-only alt-fire at CPU3/7/B/F.
+		-- Sample at CPU2/6/A/E with predicate sdram_busy_cnt <= 1
+		-- (= going to be free next clk32). Gated on scpu_fast_path so
+		-- bank-0 accesses (KERNAL ROM, BASIC, ZP) stay on the original
+		-- 4-MHz cadence. SuperRAM accesses (Doom/Wolf3D recompiler code,
+		-- long-mode bench) get the extra fire = 5 MHz cap for those
+		-- workloads.
+		-- HARD-GATED OFF 2026-05-23 to test whether alt_fire_r2 is the
+		-- cause of the bank-$20 payload wedge in superram_bench / b20
+		-- border probes. If border turns red on this OFF build, RTL
+		-- fix is to gate alt_fire_r2 on sdram_ready_sync rising edge
+		-- or extra busy_cnt tick. Re-enable by restoring the original
+		-- condition below.
+		--if (sysCycle = CYCLE_CPU2 or sysCycle = CYCLE_CPU6
+		--    or sysCycle = CYCLE_CPUA or sysCycle = CYCLE_CPUE)
+		--   and scpu_fast_path = '1'
+		--   and cs_ram = '1'
+		--   and sdram_busy_cnt <= "001" then
+		--	alt_fire_r2 <= '1';
+		--else
+			alt_fire_r2 <= '0';
+		--end if;
 
 		cpu_cyc_s <= cpu_cyc_s(0) & cpu_cyc;
 		enableCpu <= cpu_cyc_s(1);
@@ -2755,14 +3420,34 @@ begin
 			dma_active <= dma_req;
 			turbo_en <= turbo_mode(0);
 			turbo_m <= "000";
-			if cs_io = '0' and dma_req = '0' and ((turbo_mode(0) and turbo_state) = '1' or turbo_mode(1) = '1') then
-				case turbo_speed is
-					when "00" => turbo_m <= "010";
-					when "01" => turbo_m <= "110";
-					when "10" => turbo_m <= "111";
-					when "11" => turbo_m <= "111"; -- unused
-					when others => turbo_m <= "000"; -- GHDL: std_logic_vector is open-valued
-				end case;
+			if cs_io = '0' and dma_req = '0' then
+				-- SCPU native mode is fast-by-default: force max turbo (4x). The
+				-- stock 1MHz-timed KERNAL serial LOAD/SAVE routine only runs in
+				-- EMULATION mode, so native turbo never desyncs the c1541. (A
+				-- disk_access-gated emu+native turbo was tried 2026-05-29 and
+				-- regressed LOAD -> $ED5A wedge, because emu-mode serial still ran
+				-- at 4x.) Native software (Doom gameplay) never touches serial.
+				-- scpu_force_1mhz ($D07A/$D072/cia2_throttle) still gates the turbo
+				-- slots on top, and the cs_io guard keeps all I/O at 1MHz.
+				if supercpu_en = '1' and emu_mode_816_i = '0' then
+					turbo_m <= "111";
+				elsif supercpu_en = '1' and emu_mode_816_i = '1'
+					and scpu_speed_reg_written = '1' and scpu_speed_1mhz = '0' then
+					-- SCPU emulation mode, software took speed control and asked
+					-- for fast ($D07B): 4x. The speed-reg-written latch keeps the
+					-- DEFAULT (Lorenz/BASIC/LOAD/Doom-loader, which never write
+					-- $D07A/$D07B) at the OSD-default 1MHz so Lorenz stays 100%.
+					-- emu_serial_throttle still forces 1MHz during KERNAL serial.
+					turbo_m <= "111";
+				elsif (turbo_mode(0) and turbo_state) = '1' or turbo_mode(1) = '1' then
+					case turbo_speed is
+						when "00" => turbo_m <= "010";
+						when "01" => turbo_m <= "110";
+						when "10" => turbo_m <= "111";
+						when "11" => turbo_m <= "111"; -- unused
+						when others => turbo_m <= "000"; -- GHDL: std_logic_vector is open-valued
+					end case;
+				end if;
 			end if;
 		end if;
 	end if;
@@ -2850,8 +3535,11 @@ begin
 			nmi_vec_count_r      <= (others => '0');
 			d019_wr_count_r      <= (others => '0');
 			dc0d_rd_count_r      <= (others => '0');
+			dc0d_wr_count_r      <= (others => '0');
 			irq_combined_d       <= '1';
 			irq_fall_count_r     <= (others => '0');
+			irq_cia1_d           <= '1';
+			irq_cia1_fall_count_r <= (others => '0');
 			d019_last_read_r     <= (others => '0');
 			d019_seen_bits_r     <= (others => '0');
 			d01a_last_val_r      <= (others => '0');
@@ -3658,6 +4346,13 @@ begin
 			if cs_cia1 = '1' and cpuWe = '0' and cpuAddr(3 downto 0) = "1101" then
 				dc0d_rd_count_r <= dc0d_rd_count_r + 1;
 			end if;
+			-- v13 (2026-05-24): $DC0D write count. If MCP without bus_we
+			-- gating causes phantom IMR-clears, this counts the spurious
+			-- write cycles. With the gating fix in place, this should match
+			-- passthrough's $DC0D write rate.
+			if cs_cia1 = '1' and cpuWe = '1' and cpuAddr(3 downto 0) = "1101" then
+				dc0d_wr_count_r <= dc0d_wr_count_r + 1;
+			end if;
 
 			-- v234: $D019 read value latch + sticky bits-seen mask. cpuDi
 			-- carries VIC's `do` output during a $D019 read. Bits 0-3 are
@@ -3775,6 +4470,13 @@ begin
 				cycles_since_irq_fall_r <= (others => '0');
 			elsif cycles_since_irq_fall_r /= x"FFFF" then
 				cycles_since_irq_fall_r <= cycles_since_irq_fall_r + 1;
+			end if;
+			-- v12 (2026-05-24): CIA1-only falling-edge count for MCP probe.
+			-- Differential vs irq_fall_count_r tells us whether MCP wedge
+			-- affects CIA1 IRQ generation or only the downstream AND.
+			irq_cia1_d <= irq_cia1;
+			if irq_cia1_d = '1' and irq_cia1 = '0' then
+				irq_cia1_fall_count_r <= irq_cia1_fall_count_r + 1;
 			end if;
 			-- v268: irq_combined rising-edge counter (0->1 transitions).
 			if irq_combined_d = '0' and irq_combined = '1' then
@@ -3921,6 +4623,18 @@ dbg_mem_1d02    <= mem_1d02_r;
 dbg_mem_1d04    <= mem_1d04_r;
 -- v346 doom bitmap-content probe — sticky OR of vicDi over previous frame
 dbg_vic_di_or   <= std_logic_vector(vic_di_or_lat);
+-- Milestone B (2026-05-25): bridge-internal UART probes — direct pass-through
+-- from scpu_async_bridge_inst (still in clk_cpu domain). c64.sv re-syncs into
+-- clk_sys via 2-FF chains before driving the dbg_pool / UART formatter.
+dbg_bridge_fsm_state       <= std_logic_vector(cpu816_dbg_fsm_state);
+dbg_bridge_last_bus_di     <= std_logic_vector(cpu816_dbg_last_bus_di);
+dbg_bridge_req_count       <= std_logic_vector(cpu816_dbg_req_count);
+dbg_bridge_ack_count       <= std_logic_vector(cpu816_dbg_ack_count);
+dbg_bridge_vec_fetch_count <= std_logic_vector(cpu816_dbg_vec_fetch_count);
+-- Milestone B v2 (2026-05-26): vblank-snapped bridge probes.
+dbg_bridge_wait_dwell_max  <= std_logic_vector(cpu816_dbg_wait_dwell_max);
+dbg_bridge_activity_flags  <= std_logic_vector(cpu816_dbg_activity_flags);
+dbg_bridge_gap_max         <= std_logic_vector(cpu816_dbg_gap_max);
 -- vsync output: route through internal signal so the per-frame OR latch
 -- (above) can detect the rising edge.
 vsync           <= vSync_sig;
@@ -3982,6 +4696,18 @@ dbg_nmi_vec_count    <= std_logic_vector(nmi_vec_count_r);
 dbg_d019_wr_count    <= std_logic_vector(d019_wr_count_r);
 dbg_dc0d_rd_count    <= std_logic_vector(dc0d_rd_count_r);
 dbg_irq_fall_count   <= std_logic_vector(irq_fall_count_r);
+dbg_irq_cia1_fall_count <= std_logic_vector(irq_cia1_fall_count_r);
+dbg_cia1_imr <= cia1_imr_lvl;
+dbg_cia1_cra <= cia1_cra_lvl;
+dbg_cia1_timer_a       <= cia1_timer_a_lvl;
+dbg_cia1_timer_a_latch <= cia1_timer_a_latch_lvl;
+dbg_cia1_icr           <= cia1_icr_lvl;
+dbg_cia2_imr  <= cia2_imr_lvl;
+dbg_cia2_cra  <= cia2_cra_lvl;
+dbg_cia2_pra  <= cia2_pra_lvl;
+dbg_cia2_prb  <= cia2_prb_lvl;
+dbg_cia2_ddra <= cia2_ddra_lvl;
+dbg_cia2_ddrb <= cia2_ddrb_lvl;
 
 -- v231 source-IRQ aggregate (mirror of port-map gate)
 irq_combined <= irq_cia1 and irq_vic and irq_n and irq_ext_n;

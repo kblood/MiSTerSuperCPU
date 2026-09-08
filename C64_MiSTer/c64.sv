@@ -316,6 +316,38 @@ pll pll
 	.locked(pll_locked)
 );
 
+// CPU clock domain. F.3' enable attempt (2026-05-24, RBF md5
+// bcde5e56) wedged with PC=$00:0000 / SP=$0100 / CY=0000 all stable.
+// Root cause: the cpu_65c816 instance has clk=clk_cpu but
+// enable=enableCpu_816 (a 1-clk_sys-wide pulse from the arbiter).
+// At clk_cpu=clk64 the enable pulse spans 2 clk_cpu edges, so the
+// CPU advances 2 internal states per "slot" — breaks instruction
+// sequencing before the reset vector ever completes. The bridge's
+// MCP CDC correctly handles data; what's still missing is enable
+// CDC. Three fixes available for the next attempt:
+//   (a) Tie cpu_65c816 enable='1' constant when at clk_cpu=clk64
+//       and rely on bridge cpu_rdy_out to gate forward progress.
+//   (b) Pulse-stretch enableCpu_816 to exactly 1 clk_cpu in clk_cpu
+//       domain via a posedge-detect FSM in the bridge.
+//   (c) Derive a fresh CPU enable from the bridge's ack arrival
+//       (effectively (b) re-using the existing ack toggle).
+// F.3' enable retry (2026-05-24, Path B): root cause was NOT a CPU
+// enable CDC sync issue, it was clk_cpu>clk_sys MCP path skew --
+// cpu_enable fired 1 clk_cpu BEFORE cpu_rdy went high, so P65C816's
+// internal EN=RDY AND CE never asserted. Fixed by deriving cpu_enable
+// inside the bridge on the SAME clk_cpu edge as cpu_rdy release.
+// Validated at RATIO=1/2/3 in sim/scpu_async_bridge_tb/cpu_in_bridge_tb.vhd
+// with real P65C816. fpga64_sid_iec.vhd:2649 now drives CPU enable from
+// bridge.cpu_enable_out; bridge generics: BRIDGE_ACTIVE='1' +
+// SAME_CLOCK_PASSTHROUGH='0' (EFF_BRIDGE_ACTIVE='1').
+// See memory/project_f3_mcp_data_path_broken_on_hw_2026_05_24.md.
+// v3 isolation (2026-05-24): clk_cpu=clk_sys to isolate clk domain
+// crossing from Path B bridge code. If this boots clean to KERNAL READY,
+// the v2 wedge at $48B6 is caused specifically by the async CDC, not
+// Path B bridge code. Pair with SAME_CLOCK_PASSTHROUGH='1' in
+// fpga64_sid_iec.vhd to fully bypass MCP FSM at same-clock.
+wire clk_cpu = clk_sys;
+
 wire [63:0] reconfig_to_pll;
 wire [63:0] reconfig_from_pll;
 wire        cfg_waitrequest;
@@ -1016,6 +1048,18 @@ wire sdram_ready;  // Layer 1 page-mode controller — ready output unused
 // Wired through to fpga64_sid_iec for the future RDY-handshake gate that
 // replaces the busy_counter + cpu_cyc_s fixed timing.
 wire sdram_data_valid;
+// Milestone A Option (b) (2026-05-26): SCPU SuperRAM HIT gate for sdram_pm.
+// Driven by fpga64_sid_iec's scpu_fast_path_o output. Force '0' when this
+// SDRAM access is driven by io_cycle (cart traffic / IO bus) or ext_cycle
+// (REU DMA) because those don't touch SuperRAM and should always take the
+// MISS path with auto-precharge (== Build B behaviour).
+wire scpu_fast_path;
+// 2026-05-28: sdram_pm.v restored to LKG 18167a5 (pre-829ee06 Build B-only
+// MISS-only path) to eliminate Bug A — the HIT path's A10 auto-precharge
+// bug. LKG sdram_pm doesn't have a `fast_path` input, so the port is
+// removed below. sdram_fast_path wire kept as a stub so fpga64_sid_iec's
+// scpu_fast_path_o output still has a sink (driven '0' since unused).
+wire sdram_fast_path = 1'b0;
 sdram_pm sdram
 (
 	.sd_addr(SDRAM_A),
@@ -1045,6 +1089,7 @@ sdram_pm sdram
 	.dout( sdram_data ),
 	.ready( sdram_ready ),
 	.data_valid( sdram_data_valid )
+	// .fast_path removed 2026-05-28 — LKG sdram_pm.v has no fast_path port
 );
 
 // Phase D SuperRAM address mux. Combinational so the SCPU CPU cycle's address
@@ -1069,6 +1114,12 @@ sdram_pm sdram
 wire bank01_mirror_to_00 = supercpu_enable && cpu_has_bus
                           && (supercpu_bank == 8'h01)
                           && !supercpu_emul;
+
+// Phase 3 (2026-05-26) simm_detect_active REVERTED 2026-05-27 — bisecting
+// Doom-MGL-autoload-inject regression (HEAD pristine fails to stream;
+// aafa4a4-CLEAN streams). The simm_remap_bank intercept is the only
+// structural change between aafa4a4 and HEAD; reverting to confirm or
+// rule out before deeper inject-path investigation.
 wire [24:0] scpu_sdram_addr =
     (supercpu_enable && cpu_has_bus
      && (supercpu_bank != 8'h00) && !bank01_mirror_to_00)
@@ -1167,6 +1218,19 @@ wire [15:0] scpu_dbg_nmi_vec_count;
 wire [15:0] scpu_dbg_d019_wr_count;
 wire [15:0] scpu_dbg_dc0d_rd_count;
 wire [15:0] scpu_dbg_irq_fall_count;
+wire [15:0] scpu_dbg_irq_cia1_fall_count;
+wire  [4:0] scpu_dbg_cia1_imr;
+wire  [7:0] scpu_dbg_cia1_cra;
+// mb-probe-003: CIA1 Timer A + ICR internal taps
+wire [15:0] scpu_dbg_cia1_timer_a;
+wire [15:0] scpu_dbg_cia1_timer_a_latch;
+wire  [4:0] scpu_dbg_cia1_icr;
+wire  [4:0] scpu_dbg_cia2_imr;
+wire  [7:0] scpu_dbg_cia2_cra;
+wire  [7:0] scpu_dbg_cia2_pra;
+wire  [7:0] scpu_dbg_cia2_prb;
+wire  [7:0] scpu_dbg_cia2_ddra;
+wire  [7:0] scpu_dbg_cia2_ddrb;
 wire        scpu_dbg_irq_vic_lvl;
 wire        scpu_dbg_irq_cia1_lvl;
 wire        scpu_dbg_irq_n_lvl;
@@ -1313,6 +1377,64 @@ wire  [7:0] scpu_dbg_brk_vec_hi;      // v309 doom wedge: native BRK vec hi
 wire  [7:0] scpu_dbg_mem_1d02;        // v341 doom bitmap probe: $00:$1D02 last R/W
 wire  [7:0] scpu_dbg_mem_1d04;        // v341 doom bitmap probe: $00:$1D04 last R/W
 wire  [7:0] scpu_dbg_vic_di_or;       // v346 per-frame sticky OR of vicDi
+
+// Milestone B (2026-05-25): bridge-internal UART probes per
+// docs/milestone_b_bridge_probe_design.md §B. These come out of
+// fpga64_sid_iec/scpu_async_bridge in the clk_cpu domain. Today
+// clk_cpu === clk_sys (see clk_cpu alias above) so no CDC is strictly
+// required, but per the design doc we keep 2-FF sync chains so the
+// build stays correct when clk_cpu=clk64 is revived (the same purpose
+// for which this probe exists). Sync chains live in clk_sys domain and
+// feed the dbg_pool / debug_uart_pool_fmt formatter.
+wire  [3:0] scpu_dbg_bridge_fsm_state;
+wire  [7:0] scpu_dbg_bridge_last_bus_di;
+wire [15:0] scpu_dbg_bridge_req_count;
+wire [15:0] scpu_dbg_bridge_ack_count;
+wire  [7:0] scpu_dbg_bridge_vec_fetch_count;
+// Milestone B v2 (2026-05-26): vblank-snapped bridge probes. The bridge
+// drives these from clk_cpu-domain SNAPSHOT registers (held stable for a
+// full frame), so the 2-FF sync below is safe for multi-bit values — the
+// underlying values only change once per ~16-20 ms.
+wire [15:0] scpu_dbg_bridge_wait_dwell_max;
+wire  [7:0] scpu_dbg_bridge_activity_flags;
+wire  [7:0] scpu_dbg_bridge_gap_max;
+
+// 2-FF sync chains for the bridge probes. Each register is marked
+// (* preserve *) so Quartus does NOT merge them into adjacent logic and
+// preserves the metastability-hardening intent (per the design doc and
+// the project's existing sync convention in scpu_async_bridge.vhd).
+//
+// Note (v2): the v1 sync of LIVE RQ/AK counters had multi-bit tearing
+// (Codex flagged this 2026-05-26). v2 fixed it by snapshotting in clk_cpu
+// before the value crosses; the 2-FF chain here now sees a frame-stable
+// signal that's safe to sync per-bit independently.
+(* preserve *) reg [3:0]  bridge_fsm_state_s1, bridge_fsm_state_s2;
+(* preserve *) reg [7:0]  bridge_last_bus_di_s1, bridge_last_bus_di_s2;
+(* preserve *) reg [15:0] bridge_req_count_s1, bridge_req_count_s2;
+(* preserve *) reg [15:0] bridge_ack_count_s1, bridge_ack_count_s2;
+(* preserve *) reg [7:0]  bridge_vec_fetch_count_s1, bridge_vec_fetch_count_s2;
+(* preserve *) reg [15:0] bridge_wait_dwell_max_s1, bridge_wait_dwell_max_s2;
+(* preserve *) reg [7:0]  bridge_activity_flags_s1, bridge_activity_flags_s2;
+(* preserve *) reg [7:0]  bridge_gap_max_s1, bridge_gap_max_s2;
+
+always @(posedge clk_sys) begin
+	bridge_fsm_state_s1        <= scpu_dbg_bridge_fsm_state;
+	bridge_fsm_state_s2        <= bridge_fsm_state_s1;
+	bridge_last_bus_di_s1      <= scpu_dbg_bridge_last_bus_di;
+	bridge_last_bus_di_s2      <= bridge_last_bus_di_s1;
+	bridge_req_count_s1        <= scpu_dbg_bridge_req_count;
+	bridge_req_count_s2        <= bridge_req_count_s1;
+	bridge_ack_count_s1        <= scpu_dbg_bridge_ack_count;
+	bridge_ack_count_s2        <= bridge_ack_count_s1;
+	bridge_vec_fetch_count_s1  <= scpu_dbg_bridge_vec_fetch_count;
+	bridge_vec_fetch_count_s2  <= bridge_vec_fetch_count_s1;
+	bridge_wait_dwell_max_s1   <= scpu_dbg_bridge_wait_dwell_max;
+	bridge_wait_dwell_max_s2   <= bridge_wait_dwell_max_s1;
+	bridge_activity_flags_s1   <= scpu_dbg_bridge_activity_flags;
+	bridge_activity_flags_s2   <= bridge_activity_flags_s1;
+	bridge_gap_max_s1          <= scpu_dbg_bridge_gap_max;
+	bridge_gap_max_s2          <= bridge_gap_max_s1;
+end
 
 // v347 per-frame saturating counters of CPU writes to bank-0 SDRAM bitmap
 // regions. Latched on vsync rising edge. Answers: is Doom's CPU emitting
@@ -1523,6 +1645,19 @@ assign dbg_pool.nmi_vec_count  = scpu_dbg_nmi_vec_count;
 assign dbg_pool.d019_wr_count  = scpu_dbg_d019_wr_count;
 assign dbg_pool.dc0d_rd_count  = scpu_dbg_dc0d_rd_count;
 assign dbg_pool.irq_fall_count = scpu_dbg_irq_fall_count;
+assign dbg_pool.irq_cia1_fall_count = scpu_dbg_irq_cia1_fall_count;
+assign dbg_pool.cia1_imr = scpu_dbg_cia1_imr;
+assign dbg_pool.cia1_cra = scpu_dbg_cia1_cra;
+// mb-probe-003 — clk_sys-domain regs, no sync needed (mos6526 clk = clk_sys)
+assign dbg_pool.cia1_timer_a       = scpu_dbg_cia1_timer_a;
+assign dbg_pool.cia1_timer_a_latch = scpu_dbg_cia1_timer_a_latch;
+assign dbg_pool.cia1_icr           = scpu_dbg_cia1_icr;
+assign dbg_pool.cia2_imr  = scpu_dbg_cia2_imr;
+assign dbg_pool.cia2_cra  = scpu_dbg_cia2_cra;
+assign dbg_pool.cia2_pra  = scpu_dbg_cia2_pra;
+assign dbg_pool.cia2_prb  = scpu_dbg_cia2_prb;
+assign dbg_pool.cia2_ddra = scpu_dbg_cia2_ddra;
+assign dbg_pool.cia2_ddrb = scpu_dbg_cia2_ddrb;
 assign dbg_pool.irq_vic_lvl    = scpu_dbg_irq_vic_lvl;
 assign dbg_pool.irq_cia1_lvl   = scpu_dbg_irq_cia1_lvl;
 assign dbg_pool.irq_n_lvl      = scpu_dbg_irq_n_lvl;
@@ -1770,6 +1905,18 @@ assign dbg_pool.vic_di_or               = {scpu_dbg_irq_vic_lvl, scpu_dbg_irq_ci
 // v347 per-frame CPU-write counters for bank-0 SDRAM bitmap regions
 assign dbg_pool.bm1_writes              = bm1_writes_lat;
 assign dbg_pool.bm3_writes              = bm3_writes_lat;
+// Milestone B (2026-05-25): bridge-internal probes — drive the
+// clk_sys-synced 2-FF snapshots into the dbg_pool so the UART formatter
+// can render " FS:# DI:## RQ:#### AK:#### VF:##" each vblank.
+assign dbg_pool.bridge_fsm_state        = bridge_fsm_state_s2;
+assign dbg_pool.bridge_last_bus_di      = bridge_last_bus_di_s2;
+assign dbg_pool.bridge_req_count        = bridge_req_count_s2;
+assign dbg_pool.bridge_ack_count        = bridge_ack_count_s2;
+assign dbg_pool.bridge_vec_fetch_count  = bridge_vec_fetch_count_s2;
+// Milestone B v2 (2026-05-26): vblank-snapped bridge probes.
+assign dbg_pool.bridge_wait_dwell_max   = bridge_wait_dwell_max_s2;
+assign dbg_pool.bridge_activity_flags   = bridge_activity_flags_s2;
+assign dbg_pool.bridge_gap_max          = bridge_gap_max_s2;
 
 `ifdef DBG_CAP_FRAME
 cap_frame u_cap_frame (
@@ -1786,6 +1933,7 @@ assign dbg_pool.frame_count = '0;
 fpga64_sid_iec fpga64
 (
 	.clk32(clk_sys),
+	.clk_cpu(clk_cpu),
 	.reset_n(reset_n),
 	.pause(freeze),
 	.pause_out(c64_pause),
@@ -1963,6 +2111,18 @@ fpga64_sid_iec fpga64
 	.dbg_d019_wr_count    (scpu_dbg_d019_wr_count),
 	.dbg_dc0d_rd_count    (scpu_dbg_dc0d_rd_count),
 	.dbg_irq_fall_count   (scpu_dbg_irq_fall_count),
+	.dbg_irq_cia1_fall_count (scpu_dbg_irq_cia1_fall_count),
+	.dbg_cia1_imr           (scpu_dbg_cia1_imr),
+	.dbg_cia1_cra           (scpu_dbg_cia1_cra),
+	.dbg_cia1_timer_a       (scpu_dbg_cia1_timer_a),
+	.dbg_cia1_timer_a_latch (scpu_dbg_cia1_timer_a_latch),
+	.dbg_cia1_icr           (scpu_dbg_cia1_icr),
+	.dbg_cia2_imr           (scpu_dbg_cia2_imr),
+	.dbg_cia2_cra           (scpu_dbg_cia2_cra),
+	.dbg_cia2_pra           (scpu_dbg_cia2_pra),
+	.dbg_cia2_prb           (scpu_dbg_cia2_prb),
+	.dbg_cia2_ddra          (scpu_dbg_cia2_ddra),
+	.dbg_cia2_ddrb          (scpu_dbg_cia2_ddrb),
 	.dbg_irq_vic_lvl      (scpu_dbg_irq_vic_lvl),
 	.dbg_irq_cia1_lvl     (scpu_dbg_irq_cia1_lvl),
 	.dbg_irq_n_lvl        (scpu_dbg_irq_n_lvl),
@@ -2180,7 +2340,19 @@ fpga64_sid_iec fpga64
 	.dbg_brk_vec_hi             (scpu_dbg_brk_vec_hi),
 	.dbg_mem_1d02               (scpu_dbg_mem_1d02),
 	.dbg_mem_1d04               (scpu_dbg_mem_1d04),
-	.dbg_vic_di_or              (scpu_dbg_vic_di_or)
+	.dbg_vic_di_or              (scpu_dbg_vic_di_or),
+	// Milestone B (2026-05-25): bridge-internal UART probes.
+	.dbg_bridge_fsm_state       (scpu_dbg_bridge_fsm_state),
+	.dbg_bridge_last_bus_di     (scpu_dbg_bridge_last_bus_di),
+	.dbg_bridge_req_count       (scpu_dbg_bridge_req_count),
+	.dbg_bridge_ack_count       (scpu_dbg_bridge_ack_count),
+	.dbg_bridge_vec_fetch_count (scpu_dbg_bridge_vec_fetch_count),
+	// Milestone B v2 (2026-05-26 — Codex Design 3): vblank-snapped probes.
+	.dbg_bridge_wait_dwell_max  (scpu_dbg_bridge_wait_dwell_max),
+	.dbg_bridge_activity_flags  (scpu_dbg_bridge_activity_flags),
+	.dbg_bridge_gap_max         (scpu_dbg_bridge_gap_max),
+	// Milestone A Option (b): SuperRAM-only HIT gate for sdram_pm.
+	.scpu_fast_path_o           (scpu_fast_path)
 );
 
 wire [7:0] mouse_x;

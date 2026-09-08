@@ -35,13 +35,33 @@ core itself is well-validated by GHDL benches.
      handler 4/7 copy loops. Fix: cycle-N+1 write-data forward in
      `c64_ram64k.vhd`. Title bitmap renders, SPACE advances to gameplay.
      Do NOT drop `no_rw_check` — clk64 timing collapses (-8.5 ns slack).
-   - **Doom K:2D state ambiguous** — earlier reports of deterministic crash;
-     recent memory `project_doom_runs_mgl_only.md` (2026-04-18) shows 90s of
-     stable Doom execution captured. Status needs re-verification.
+   - **Doom playable via single-PRG MGL on v356** — `tools/_doom_autoload.mgl`
+     (REU + `doom_loader.prg`) + MiSTer `start_strk` reaches the id Software
+     credits + main menu unattended in ~3 min. Validated 2026-05-27 (v356
+     RBF md5 19839ee7) via `tools/doom_autoload_probe.py`. Same pattern as
+     Wolfenstein. Replaces the older K:2D-ambiguous status. CRT-based
+     autoload (v3, commit `f6ee52e`) does NOT work — cart-direct-JMP skips
+     the BASIC SYS dispatch context the loader's inner ML depends on.
    - **MGL pipe `<file>` PRG ioctl** — `echo load_core foo.mgl > /dev/MiSTer_cmd`
-     reloads rbf but does not fire the PRG load ioctl in the current build.
-     Workaround: `mbc load_rom` or `tools/mister_debug.py load_prg`. Not
-     blocking, but should be diagnosed.
+     DOES fire the PRG load ioctl on v356 — empirically reaches the Doom
+     menu end-to-end. On HEAD/milestone-b it's broken because commit
+     `58f9dc3` (vanilla restore) wiped `start_strk` deferred-fire fix from
+     `8713403` and the latched ioctl classification from `0bcfabe`. Restoring
+     those c64.sv pieces is the right unblock; not a structural ioctl issue.
+   - ~~**`LOAD"*",8,1` wedges in SCPU/65816 mode at `$ED5A`**~~ — **FIXED +
+     PUSHED 2026-05-28, commits `1db9e51` + `fd11afb`, build `0ce20bf9`.**
+     Root cause (corrected): NOT a universal P65C816-vs-6510 timing bug —
+     stock/DolphinDOS serial LOADs fine in 65816. Only the SCPU-EPROM-*patched*
+     KERNAL wedges: its IEC helpers are wrapped with `STA $D072`/`$D073` 1 MHz
+     throttle toggles whose extra cycles shift the bit-cell timing and desync
+     the emulated c1541. Fix (single file `fpga64_buslogic.vhd`, `cs_romLoc`
+     branch): emu mode serves the unwrapped `romData` KERNAL (working serial)
+     and restores only the 46-byte `$E47E-$E4AB` cold-start banner from the
+     download-immune `scpu_rom` EPROM (`**** C=64 SCPU64 ROM V0.07 ****`).
+     Gated `scpu_native_mode='0'`, so Doom autoload re-verified unregressed
+     (title/menu bitmap, PC J:`$0CAx` main loop). Probe: `tools/iec_wedge_probe.py
+     scpu`. The abandoned "serve patched KERNAL in emu mode" path is documented
+     dead in `docs/scpu_patched_kernal_emulation_mode.md`.
 
 2. **Tooling blocker** (P0):
    - **Build-cache propagation** — RTL edits compile cleanly with new md5 but
@@ -99,6 +119,14 @@ Distinct from "missing features" — these are things that should work but don't
 
 ### 2.1 Asterix SCPU-ON hang (FIXED 2026-04-27, commit `b267455`)
 
+> **⚠️ The fix file is now DEAD CODE (verified 2026-05-29):** `c64_ram64k.vhd` is
+> not compiled (absent from C64.qsf / any `.qip`, instantiated nowhere; the only
+> reference is a stale comment at fpga64_sid_iec.vhd:1383). Bank $00 RAM is
+> SDRAM-backed (fpga64_sid_iec.vhd:3164 → cartridge.v → sdram_pm.v), so the M10K
+> RAW-bypass below is orphaned. Whether Asterix still passes on the SDRAM bank-$00
+> path is UNVERIFIED — worth a re-test on the current build (SDRAM reads are
+> registered/pipelined, a different hazard profile than M10K, so it may be moot).
+
 **Root cause**: `c64_ram64k.vhd` was inferred as M10K with
 `READ_DURING_WRITE_MODE = DONT_CARE` via `attribute ramstyle … "M10K, no_rw_check"`.
 On Cyclone V, this leaves the registered read output undefined when the same
@@ -142,20 +170,44 @@ UART `W:` field) — useful for future "decompressor stuck" symptoms;
 W>$01FF means SCPU code escaped the dispatcher page; W≥$CB00 means
 decomp reached game entry.
 
-### 2.2 Doom K:2D state (AMBIGUOUS, needs re-test)
+### 2.2 Doom autoload (RESOLVED 2026-05-27 on v356)
 
-**Older narrative** (2026-03-22, this doc's prior version):
-- Deterministic crash at K:2D → K:00 transition with bit-for-bit identical state
-  across 3 hardware runs. Last good fetch K:2D A:037D, first bad K:00 A:0111.
-- Interpretation: PC ran into uninitialized memory near $2D:$FFE6.
+**Current status**: Unattended boot to playable Doom main menu via
+`tools/_doom_autoload.mgl` (REU + single `doom_loader.prg`). MiSTer
+`start_strk` fires R-U-N + RETURN after `doom_loader.prg` lands at
+`$0801`; BASIC SYS-dispatches into the inner ML at `$0700`; REU FETCH
+chain transfers Doom from REU SDRAM into SuperRAM; final `XCE; JML
+$20:0000` launches the game. Same pattern as Wolfenstein.
 
-**Newer narrative** (2026-04-18, `project_doom_runs_mgl_only.md`):
-- 90s stable Doom execution captured with MGL + launcher. No loader.prg needed.
-- X-flip trigger did NOT fire in that window.
-- Prior "Doom crashes" observations may have been mtype keyboard timing failures.
+Validated 2026-05-27 (v356 RBF, md5 `19839ee7`) via
+`tools/doom_autoload_probe.py`:
+- t030: `LOADING` text visible
+- t090: engine init (`W_Init: Init WADfiles`, `R_Init: Init DOOM
+  refresh daemon`, `InitTextures/Flats/Sprites/Colormaps...`)
+- t180: id Software credits screen
+- t220: **playable main menu** with proper Doom palette/bitmap mode
 
-**Action required**: re-run Doom with current head commit and resolve which
-narrative is current. Add to compatibility lane in roadmap.
+**Older "K:2D crash" narrative** (2026-03-22) is no longer the operative
+story — those mtype-driven runs were keyboard-timing-fragile. The
+April-18 "90 s stable Doom execution" memory was directionally right
+but said "No loader.prg needed", which is incorrect: `doom_loader.prg`
+IS the loader. The launcher/loader distinction was loose nomenclature.
+
+**HEAD/milestone-b status** (updated 2026-05-28): RESTORED. Commit `2a130da`
+(bootmap='0' + passthrough='1') reverted the two stacked regressions, and the
+hybrid LOAD-fix build `0ce20bf9` re-verified Doom unregressed — engine init
+into the main playloop (PC banks `$28-$2B`) with the title/menu bitmap
+rendered. The earlier "`58f9dc3` wiped start_strk" and "SDRAM A10
+auto-precharge breaks Doom" narratives are superseded: the A10 theory was
+falsified, and passthrough='1' alone fixed the autoload. See
+`project_doom_autoload_restored_passthrough_bootmap_2026-05-28.md`.
+
+CRT-based autoloaders (v1/v2/v3 in commits `f6ee52e`, `7866e3d`) do
+NOT substitute: cart-direct-JMP skips BASIC SYS dispatch context the
+loader's terminal JML depends on. Visible failure mode: bitmap data
+loaded into `$0400` but VIC-II stays in text mode → silhouette of the
+title rendered through the BASIC font. Don't rebuild those without
+re-reading the post-mortem memory note.
 
 ### 2.3 Build-cache propagation (RESOLVED 2026-04-25, not a real bug)
 
@@ -227,19 +279,23 @@ longer needed, remove workaround documentation.
 
 | Bank range | Spec (real HW) | MiSTer | Status |
 |---|---|---|---|
-| $01 | 64 KB SRAM (KERNAL/BASIC/CHARGEN shadow) | SDRAM SuperRAM | **WRONG** |
+| $01 | 64 KB SRAM (KERNAL/BASIC/CHARGEN shadow) | Aliased to bank $00 SDRAM via `bank01_mirror_to_00` (c64.sv:1114, v345) | PARTIAL — RAM-correct; ROM-shadow reads deferred |
 | $02-$EF | SuperRAM (PS/2 SIMM, 1-16 MB) | SDRAM `{1, bank[7:0], addr[15:0]}` | DONE — 3-stage pipeline |
 | $F0-$FF (bootmap=0) | SuperRAM | SDRAM | DONE for code; ROM stub overlay $FF00-$FFEF only |
 | $F0-$FF (bootmap=1) | EPROM (SuperCPU OS, 64-512 KB) | Minimal stub (RTI/RTL at $FF00) | PARTIAL |
 | Bank crossing in JML/JSL | DONE | core | Verified end-to-end. |
-| Bank $01 SRAM shadow | MISSING | — | Real HW writes ROM copies here at boot. |
+| Bank $01 ROM-shadow reads | DEFERRED | — | Real HW shadows ROM here; no known consumer in the fork (2026-05-29). |
 
-**Implementation gap — Bank $01 SRAM shadow:**
-M10K constrained at 95% — adding 64 KB more is not feasible without freeing
-elsewhere. Workable compromise: 16 KB BRAM region for $01:A000-$01:DFFF (BASIC +
-CHARGEN); for $01:E000-$01:FFFF (KERNAL) reuse the 64 KB BRAM via bank-bit
-aliasing trick. Boot stub copies ROM during first ~256 cycles. **Medium** lift
-(~3-5 days). Sequence after Asterix/Doom stable.
+**Status (re-investigated 2026-05-29):** The headline bug ("SuperRAM starts at
+bank $01") is ALREADY FIXED: since v345, `bank01_mirror_to_00` (c64.sv:1114-1127)
+aliases bank $01 onto bank $00's SDRAM region — bank $01 is RAM-correct and the
+SuperRAM `{1,bank,addr}` form already starts at bank $02. Doom depends on this
+mirror (its loader sweeps dest banks $00→$01→$02…). The only remaining piece is
+bank-$01 ROM-shadow *reads* (returning KERNAL/BASIC/char ROM in the ROM windows),
+which has NO known consumer (Doom uses bank $01 as plain RAM). DEFERRED until a
+real consumer surfaces (e.g. via the SCPU library compat sweep, §13 #9). The old
+"M10K at 95% / needs 64 KB BRAM" framing was doubly stale: M10K is 73% (§14), and
+no new BRAM is needed (the mirror reuses bank $00).
 
 **Test strategy:** **Gap**: No regression PRG for bank $01. Recommend a test that
 copies known patterns to $01:0000, $01:8000, $01:FFFF and reads back via long
@@ -337,6 +393,16 @@ which probably won't fit in M10K budget.
 ---
 
 ## 8. Cache and Write Buffer
+
+> **⚠️ DEAD CODE (verified 2026-05-29):** `cpu_cache.vhd` is NOT compiled — it is
+> in no `VHDL_FILE`/`.qip` entry of C64.qsf and is instantiated nowhere in the
+> synthesized design. The live CPU datapath is `scpu_async_bridge` in pure
+> passthrough (`CACHE_ACTIVE=>'0'`, `SAME_CLOCK_PASSTHROUGH=>'1'`,
+> fpga64_sid_iec.vhd:3039-3047); ALL CPU accesses (bank $00 included) go to SDRAM.
+> The "DONE in cpu_cache.vhd" rows below describe an orphaned module — treat them
+> as NOT in the build. Re-wiring a working cache/write-buffer is the main bank-$00
+> SPEED lever, but historically caused black screens (v159/v161) — GHDL-prove
+> before building. Bridge passthrough is the current safe baseline.
 
 | Feature | Status | RTL location | Notes |
 |---|---|---|---|
@@ -438,9 +504,9 @@ See `docs/roadmap.md` for the dependency-ordered three-lane plan. Headline:
 2. ~~Asterix root-cause~~ DONE — c64_ram64k RAW-hazard bypass (commit b267455 2026-04-27)
 3. ~~VICE PC-trace diff harness~~ DONE (task #17, validated 200K-line match 2026-04-28)
 4. ~~$D200-$D3FF I/O hole RAM~~ DONE (task #3)
-5. **Doom re-verify** (task #15, resolves bug 2.2 ambiguity — pending hardware)
-6. **M10K reclaim R1** (task #20, gate KERNAL dproms — biggest single block-saving win, prerequisite for #7)
-7. **Bank $01 SRAM shadow** (correctness, M10K-constrained, ~3-5 days, blocked on #6/#20)
+5. ~~Doom re-verify~~ DONE — silicon-verified on hybrid build `0ce20bf9` (2026-05-28): main playloop reached + title/menu bitmap rendered (resolves bug 2.2)
+6. ~~M10K reclaim R1~~ DONE — duplicate KERNAL/chargen dproms removed; fit re-baselined to 73% M10K (403/553), ~150 free blocks (verified 2026-05-28, §14)
+7. ~~Bank $01 SRAM shadow~~ MOSTLY DONE — core bug (SuperRAM base) already fixed by v345 `bank01_mirror_to_00` (bank $01 aliases bank $00; SuperRAM starts $02). Only bank-$01 ROM-shadow *reads* remain — DEFERRED, no known consumer (investigated 2026-05-29, §5)
 8. **Phase B: write buffer drain + WriteSmart** (task #6, in_progress — v164 path-(b) Quartus build running, smoke matrix #22)
 9. **SCPU library compatibility sweep** (task #19, baseline run pending #22 deploy)
 10. **DOS extension $D0BE/$D0BF** (low priority)
@@ -450,8 +516,15 @@ See `docs/roadmap.md` for the dependency-ordered three-lane plan. Headline:
 
 ## 14. Resource Budget (current)
 
-- **ALMs**: ~73% (30,300 / 41,910)
-- **M10K blocks**: ~95% (496+ / 553) — sensitivity high; +2 blocks risks fitter failure
+Re-baselined 2026-05-28 from `output_files/C64.fit.summary` (revision C64,
+build `0ce20bf9`, the hybrid LOAD-fix build). The prior "~95% M10K / 30,300
+ALM" figures were stale (a 2026-04-25 snapshot, pre-dating the R1 dprom
+reclamation) and had been incorrectly gating §13 #6/#7 as fitter-critical.
+
+- **ALMs**: 65% (27,368 / 41,910)
+- **M10K blocks**: 73% (403 / 553) — ~150 free blocks. R1 reclaim (duplicate
+  KERNAL/chargen dprom removal) already shipped, so the fitter-failure pressure
+  is resolved. Bank $01 SRAM shadow (#7) is no longer M10K-blocked.
 - **Async-probe trap**: a single async read in `c64_ram64k.vhd:74` previously
   disabled M10K inference and exploded 64 KB RAM into 524k LUT flops, making
   the design 1120% oversized (`project_bram64k_async_probe_breaks_fit.md`).
