@@ -20,6 +20,10 @@ C64_MiSTer/sys/pll_audio/pll_audio_0002.ppf
 *.rbf
 *.sof
 
+# Tested SuperCPU release builds ARE tracked (small, curated set for
+# distribution) even though other *.rbf output is gitignored above.
+!C64_MiSTer/releases/C64_SuperCPU_*.rbf
+
 # Build archive: track INDEX.md + per-build .json metadata, but the .rbf
 # binaries are large (~4 MB each) and stay local-only. tools/archive_rbf.py
 # writes them to C64_MiSTer/builds/.
